@@ -1,4 +1,5 @@
 <script>
+import {getPatternSubTypeHelpURL} from "~/composables/navigation.js";
 
 export default {
   data() {
@@ -631,6 +632,13 @@ export default {
       return this.orderOptions.map(option => ({label: orderMap[option], value: option}));
     }
     ,
+    selectedPattern() {
+      const s = this.pspSpecification;
+      if (s.selectedPatternType === 'Occurrence') return s.selectedOccurrence;
+      if (s.selectedPatternType === 'Order') return s.selectedOrder;
+      return null;
+    }
+    ,
     timeboundShouldGrayOut() {
       return !(this.pspSpecification.selectedPatternType === 'Order' ||
           this.pspSpecification.selectedOccurrence === 'Universality' ||
@@ -668,6 +676,9 @@ export default {
   ,
   methods: {
     toScenarioEditor,
+    openSubTypeHelp() {
+      window.open(getPatternSubTypeHelpURL(this.pspSpecification.selectedPatternType, this.selectedPattern), '_blank');
+    },
     async initFields() {
       this.scenario = await getScenario(this.simID);
       const scenario = this.scenario
@@ -2041,9 +2052,16 @@ export default {
                 <p class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
                   Implementation
                 </p>
-                <div class="radio-group">
+                <div class="radio-group items-center gap-4">
                   <URadioGroup v-model="this.pspSpecification.selectedPatternSubType" :options="this.patterSubTypeOptions"
                                :class="'breaking-div'"/>
+                  <UTooltip text="Select a pattern first to get help choosing an implementation."
+                            :prevent="!!selectedPattern">
+                    <UButton label="Help me decide" icon="i-heroicons-question-mark-circle" color="white"
+                             :disabled="!selectedPattern"
+                             :class="{ 'pointer-events-none': !selectedPattern }"
+                             @click="openSubTypeHelp"/>
+                  </UTooltip>
                 </div>
               </div>
 

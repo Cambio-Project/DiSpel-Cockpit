@@ -67,3 +67,7 @@ export function openPrometheusTab(){
     const url = `http://${config.public.prometheusServiceViewerDomain}:${config.public.prometheusServiceViewerPort}`;
     window.open(url, '_blank');
 }
+
+export function getPatternSubTypeHelpURL(patternType, pattern) {
+    return '/patternSubTypeHelpSite?type=' + encodeURIComponent(patternType) + '&pattern=' + encodeURIComponent(pattern)
+}
