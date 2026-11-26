@@ -1,5 +1,7 @@
 <script setup>
 import Navbar from "~/components/Navbar.vue";
+// Generated at build time from pspTraces/ by modules/pspTraceVisualizations.ts
+import traceVisualizations from "#build/psp-trace-visualizations.mjs";
 
 const route = useRoute();
 const patternType = route.query.type;
@@ -13,6 +15,15 @@ const scopes = [
   {value: 'BetweenQandR', label: 'Between Q and R'},
   {value: 'AfterQUntilR', label: 'After Q Until R'},
 ];
+
+// Same values as patterSubTypeOptions in components/PSPWizard.vue
+const subTypes = ['Basic', 'Liberal', 'Conservative'];
+
+const tracesOfPattern = traceVisualizations[String(pattern ?? '').toLowerCase()] ?? {};
+
+function tracesFor(scope) {
+  return tracesOfPattern[scope.value.toLowerCase()] ?? [];
+}
 </script>
 
 <template>
@@ -26,9 +37,37 @@ const scopes = [
       <section v-for="scope in scopes" :key="scope.value" :data-scope="scope.value">
         <UDivider :label="scope.label"/>
         <div class="min-h-32 mt-4">
-          <!-- Visualization of the selected pattern under this scope goes here -->
+          <div v-if="tracesFor(scope).length" class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+            <UCard v-for="trace in tracesFor(scope)" :key="trace.id">
+              <!-- Trusted markup: rendered from the files in pspTraces/ at build time -->
+              <div class="trace-svg" v-html="trace.svg"/>
+              <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+                <span class="inline-block w-2 h-2 rounded-full bg-red-600 align-middle mr-1"/>
+                P holds: {{ trace.metric }} {{ trace.threshold.op }} {{ trace.threshold.value }}.
+                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}].
+              </p>
+              <div class="flex flex-wrap gap-6 mt-3">
+                <div v-for="subType in subTypes" :key="subType" class="flex items-center gap-1.5 text-sm">
+                  <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle" class="w-5 h-5 text-green-600"/>
+                  <UIcon v-else name="i-heroicons-x-circle" class="w-5 h-5 text-red-600"/>
+                  <span class="text-gray-900 dark:text-white">{{ subType }}</span>
+                  <span class="sr-only">{{ trace.verdicts[subType] ? 'satisfied' : 'violated' }}</span>
+                </div>
+              </div>
+            </UCard>
+          </div>
+          <p v-else class="text-sm text-gray-500 dark:text-gray-400">
+            No example traces for this scope yet.
+          </p>
         </div>
       </section>
     </div>
   </div>
 </template>
+
+<style scoped>
+.trace-svg :deep(svg) {
+  width: 100%;
+  height: auto;
+}
+</style>
