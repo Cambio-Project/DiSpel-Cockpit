@@ -1,4 +1,2 @@
-# TODO: placeholder values - replace with the expected verdict of each sub-type for this trace
 Basic: false
-Liberal: false
 Conservative: false
