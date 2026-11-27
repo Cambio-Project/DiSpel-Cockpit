@@ -8,7 +8,9 @@
  * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
  * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
- * with a background band, and the time bound is drawn relative to the opening of each scope instance.
+ * with a background band, and the time bound is drawn relative to the opening of each scope instance. A window
+ * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
+ * that R comes before the window would open.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -40,6 +42,8 @@ type SubType = typeof SUB_TYPES[number]
 const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R'} as const
 type EventColumn = keyof typeof EVENT_COLUMNS
 type ScopeEvent = typeof EVENT_COLUMNS[EventColumn]
+// Each scope event occurrence is drawn as a band one timestep wide, centred on its timestep
+const EVENT_HALF_WIDTH = 0.5
 // The event columns a trace of each scope must have, no more and no fewer
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
@@ -224,32 +228,52 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
     }
 }
 
-/**
- * The timesteps at which the time bound of each scope instance starts. Empty if the scope never opens,
- * in which case no window is drawn.
- */
-function scopeOffsets({scope, events: {Q, R}}: Trace): number[] {
-    if (scope === 'globally' || scope === 'beforer') return [0]
-    if (scope === 'afterq') return Q.length ? [Q[0]] : []
+interface ScopeInstance {
+    /** Timestep at which the instance opens; its time bound is relative to it. */
+    open: number
+    /** Timestep of the R that closes the instance (exclusive: R's own timestep is outside the scope). */
+    close?: number
+}
+
+/** The scope instances of a trace. Empty if the scope never opens (or, for Before R, never closes). */
+function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
+    if (scope === 'globally') return [{open: 0}]
+    // Before R only counts a scope that an R closes, like Between Q and R
+    if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
+    if (scope === 'afterq') return Q.length ? [{open: Q[0]}] : []
     // betweenqandr / afterquntilr: a Q opens an instance unless one is already open, the next later R closes it
-    const offsets: number[] = []
+    const instances: ScopeInstance[] = []
     let i = 0
     while (i >= 0 && i < Q.length) {
         const open = Q[i]
         const close = R.find(r => r > open)
         // Between Q and R only counts scopes that are closed again, After Q Until R also counts open ones
-        if (close !== undefined || scope === 'afterquntilr') offsets.push(open)
+        if (close !== undefined || scope === 'afterquntilr') instances.push({open, close})
         if (close === undefined) break
         i = Q.findIndex(q => q >= close)
     }
-    return offsets
+    return instances
+}
+
+/**
+ * The [start, end] of the time-bound window of each scope instance. A window ends where the band of the R
+ * closing its instance begins, and at the end of the trace. Windows that would be empty are left out.
+ */
+function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    const [lo, hi] = trace.timeBounds
+    return scopeInstances(trace).flatMap(({open, close}): [number, number][] => {
+        const start = open + lo
+        if (close !== undefined && start >= close) return []
+        const end = Math.min(open + hi, close !== undefined ? close - EVENT_HALF_WIDTH : Infinity, lastTimestep)
+        return start > end ? [] : [[start, end]]
+    })
 }
 
 function renderSvg(trace: Trace): string {
     const {points, timeBounds: [lo, hi], threshold} = trace
-    const offsets = scopeOffsets(trace)
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
+    const windows = boundWindows(trace, lastTimestep)
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [7, 10], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
@@ -290,9 +314,9 @@ function renderSvg(trace: Trace): string {
                 symbol: 'none',
                 lineStyle: dashed,
                 data: [
-                    ...offsets.flatMap(o => [
-                        {xAxis: o + lo, label: {show: false}},
-                        {xAxis: o + hi, label: {show: false}},
+                    ...windows.flatMap(([start, end]) => [
+                        {xAxis: start, label: {show: false}},
+                        {xAxis: end, label: {show: false}},
                     ]),
                     {yAxis: threshold.value, label: {formatter: `${threshold.op} ${threshold.value}`, color: COLORS.guide}},
                 ],
@@ -300,13 +324,13 @@ function renderSvg(trace: Trace): string {
             markArea: {
                 silent: true,
                 data: [
-                    ...offsets.map(o => [{xAxis: o + lo, itemStyle: {color: COLORS.window}}, {xAxis: o + hi}]),
+                    ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
                     // One band per scope event occurrence, one timestep wide and centred on it
                     ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
-                        xAxis: Math.max(0, t - 0.5),
+                        xAxis: Math.max(0, t - EVENT_HALF_WIDTH),
                         itemStyle: {color: COLORS.event[event].band},
                         label: {show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label},
-                    }, {xAxis: Math.min(lastTimestep, t + 0.5)}])),
+                    }, {xAxis: Math.min(lastTimestep, t + EVENT_HALF_WIDTH)}])),
                 ],
             },
         }],
