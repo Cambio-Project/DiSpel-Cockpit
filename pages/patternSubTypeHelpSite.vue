@@ -24,6 +24,11 @@ const tracesOfPattern = traceVisualizations[String(pattern ?? '').toLowerCase()]
 function tracesFor(scope) {
   return tracesOfPattern[scope.value.toLowerCase()] ?? [];
 }
+
+// Not every sub-type applies to every pattern, so a trace only lists the verdicts it defines
+function subTypesOf(trace) {
+  return subTypes.filter(subType => subType in trace.verdicts);
+}
 </script>
 
 <template>
@@ -47,7 +52,7 @@ function tracesFor(scope) {
                 Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}].
               </p>
               <div class="flex flex-wrap gap-6 mt-3">
-                <div v-for="subType in subTypes" :key="subType" class="flex items-center gap-1.5 text-sm">
+                <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-sm">
                   <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle" class="w-5 h-5 text-green-600"/>
                   <UIcon v-else name="i-heroicons-x-circle" class="w-5 h-5 text-red-600"/>
                   <span class="text-gray-900 dark:text-white">{{ subType }}</span>

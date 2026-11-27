@@ -29,6 +29,7 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
     'RelaxedPrecedenceChainN1', 'Until',
 ].map(p => [p.toLowerCase(), p]))
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
+type SubType = typeof SUB_TYPES[number]
 
 type Operator = '>' | '>=' | '<' | '<=' | '=='
 const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
@@ -48,7 +49,7 @@ interface Trace {
     points: [number, number][]
     timeBounds: [number, number]
     threshold: { op: Operator, value: number }
-    verdicts: Record<typeof SUB_TYPES[number], boolean>
+    verdicts: Partial<Record<SubType, boolean>>
 }
 
 const COLORS = {
@@ -115,17 +116,18 @@ function parseThreshold(file: string): Trace['threshold'] {
 }
 
 function parseVerdicts(file: string): Trace['verdicts'] {
-    const verdicts: Partial<Trace['verdicts']> = {}
+    const verdicts: Trace['verdicts'] = {}
     for (const line of readLines(file)) {
         const match = line.match(/^(\w+)\s*:\s*(true|false)$/i)
         if (!match) throw new TraceError(file, `line "${line}" must look like "<SubType>: true|false"`)
         const subType = SUB_TYPES.find(s => s.toLowerCase() === match[1].toLowerCase())
         if (!subType) throw new TraceError(file, `unknown sub-type "${match[1]}", expected one of ${SUB_TYPES.join(', ')}`)
+        if (subType in verdicts) throw new TraceError(file, `duplicate verdict for ${subType}`)
         verdicts[subType] = match[2].toLowerCase() === 'true'
     }
-    const missing = SUB_TYPES.filter(s => !(s in verdicts))
-    if (missing.length) throw new TraceError(file, `missing verdict for ${missing.join(', ')}`)
-    return verdicts as Trace['verdicts']
+    // Not every sub-type applies to every pattern, so only at least one verdict is required
+    if (Object.keys(verdicts).length === 0) throw new TraceError(file, `expected at least one verdict line for ${SUB_TYPES.join(', ')}`)
+    return verdicts
 }
 
 function subdirectories(dir: string): string[] {
