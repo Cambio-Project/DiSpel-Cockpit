@@ -29,6 +29,17 @@ function tracesFor(scope) {
 function subTypesOf(trace) {
   return subTypes.filter(subType => subType in trace.verdicts);
 }
+
+// Same colors as COLORS.event in modules/pspTraceVisualizations.ts
+const scopeEvents = [
+  {key: 'Q', label: 'deployment started', swatch: 'bg-green-600/40'},
+  {key: 'R', label: 'deployment ended', swatch: 'bg-purple-600/40'},
+];
+
+// Only scopes opened by Q measure their time bound from Q
+function opensWithQ(scope) {
+  return ['AfterQ', 'BetweenQandR', 'AfterQUntilR'].includes(scope.value);
+}
 </script>
 
 <template>
@@ -49,7 +60,12 @@ function subTypesOf(trace) {
               <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-2 h-2 rounded-full bg-red-600 align-middle mr-1"/>
                 P holds: {{ trace.metric }} {{ trace.threshold.op }} {{ trace.threshold.value }}.
-                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}].
+                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="opensWithQ(scope)"> after Q</template>.
+              </p>
+              <p v-for="event in scopeEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
+                 class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                <span :class="['inline-block w-3 h-3 rounded-sm align-middle mr-1', event.swatch]"/>
+                {{ event.key }}: {{ event.label }} at t = {{ trace.events[event.key].join(', ') }}.
               </p>
               <div class="flex flex-wrap gap-6 mt-3">
                 <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-sm">

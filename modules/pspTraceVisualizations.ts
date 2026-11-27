@@ -4,6 +4,11 @@
  * Reads pspTraces/<pattern>/<pattern>_<scope>_<n>/ (see CLAUDE.md for the file formats), renders each
  * trace to an SVG string with ECharts' server-side renderer and exposes the result as the generated
  * module `#build/psp-trace-visualizations.mjs`. ECharts therefore never reaches the client bundle.
+ *
+ * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
+ * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
+ * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
+ * with a background band, and the time bound is drawn relative to the opening of each scope instance.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -31,6 +36,19 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
+// CSV columns of the scope events: Q opens a scope, R closes it
+const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R'} as const
+type EventColumn = keyof typeof EVENT_COLUMNS
+type ScopeEvent = typeof EVENT_COLUMNS[EventColumn]
+// The event columns a trace of each scope must have, no more and no fewer
+const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
+    globally: [],
+    beforer: ['deployment_ended'],
+    afterq: ['deployment_started'],
+    betweenqandr: ['deployment_started', 'deployment_ended'],
+    afterquntilr: ['deployment_started', 'deployment_ended'],
+}
+
 type Operator = '>' | '>=' | '<' | '<=' | '=='
 const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
     '>': (a, b) => a > b,
@@ -47,6 +65,8 @@ interface Trace {
     scope: string
     metric: string
     points: [number, number][]
+    /** Timesteps at which each scope event occurs. */
+    events: Record<ScopeEvent, number[]>
     timeBounds: [number, number]
     threshold: { op: Operator, value: number }
     verdicts: Partial<Record<SubType, boolean>>
@@ -59,6 +79,10 @@ const COLORS = {
     axis: '#111827',
     guide: '#6b7280',
     window: 'rgba(59, 130, 246, 0.08)',
+    event: {
+        Q: {band: 'rgba(22, 163, 74, 0.22)', label: '#15803d'},
+        R: {band: 'rgba(147, 51, 234, 0.22)', label: '#7e22ce'},
+    } satisfies Record<ScopeEvent, { band: string, label: string }>,
 }
 
 class TraceError extends Error {
@@ -82,20 +106,40 @@ function parseNumber(raw: string, file: string, what: string): number {
     return n
 }
 
-function parseCsv(file: string): { metric: string, points: [number, number][] } {
+function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metric' | 'points' | 'events'> {
     const [header, ...rows] = readLines(file)
     const columns = header?.split(',').map(c => c.trim()) ?? []
-    if (columns.length !== 2) throw new TraceError(file, 'header must be "timestep, <metric>"')
+    if (columns.length < 2) throw new TraceError(file, 'header must be "timestep, <metric>[, <event column>...]"')
+    const extra = columns.slice(2)
+    const expected = eventColumns.length ? eventColumns.join(', ') : 'none'
+    for (const column of extra) {
+        if (!(eventColumns as string[]).includes(column)) {
+            throw new TraceError(file, `unexpected column "${column}" for this scope (expected event columns: ${expected})`)
+        }
+    }
+    const duplicate = extra.find((c, i) => extra.indexOf(c) !== i)
+    if (duplicate) throw new TraceError(file, `column "${duplicate}" appears more than once`)
+    const missing = eventColumns.filter(c => !extra.includes(c))
+    if (missing.length) throw new TraceError(file, `missing event column ${missing.join(', ')} (expected event columns: ${expected})`)
     if (rows.length === 0) throw new TraceError(file, 'contains no data rows')
-    const points = rows.map((row, i) => {
-        const cells = row.split(',')
-        if (cells.length !== 2) throw new TraceError(file, `row ${i + 2} must have exactly 2 columns`)
-        return [parseNumber(cells[0], file, `row ${i + 2} timestep`), parseNumber(cells[1], file, `row ${i + 2} value`)] as [number, number]
+
+    const points: [number, number][] = []
+    const events: Trace['events'] = {Q: [], R: []}
+    rows.forEach((row, i) => {
+        const cells = row.split(',').map(c => c.trim())
+        if (cells.length !== columns.length) throw new TraceError(file, `row ${i + 2} must have exactly ${columns.length} columns`)
+        const t = parseNumber(cells[0], file, `row ${i + 2} timestep`)
+        points.push([t, parseNumber(cells[1], file, `row ${i + 2} value`)])
+        extra.forEach((column, j) => {
+            const cell = cells[j + 2]
+            if (cell !== '0' && cell !== '1') throw new TraceError(file, `row ${i + 2} ${column} must be 0 or 1, got "${cell}"`)
+            if (cell === '1') events[EVENT_COLUMNS[column as EventColumn]].push(t)
+        })
     })
     for (let i = 1; i < points.length; i++) {
         if (points[i][0] <= points[i - 1][0]) throw new TraceError(file, `timesteps must be strictly increasing (row ${i + 2})`)
     }
-    return {metric: columns[1], points}
+    return {metric: columns[1], points, events}
 }
 
 function parseTimeBounds(file: string): [number, number] {
@@ -173,15 +217,37 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         index: Number(index),
         pattern,
         scope,
-        ...parseCsv(file('.csv')),
+        ...parseCsv(file('.csv'), SCOPE_EVENT_COLUMNS[scope]),
         timeBounds: parseTimeBounds(file('_timebounds.txt')),
         threshold: parseThreshold(file('_threshold.txt')),
         verdicts: parseVerdicts(file('_verdicts.txt')),
     }
 }
 
+/**
+ * The timesteps at which the time bound of each scope instance starts. Empty if the scope never opens,
+ * in which case no window is drawn.
+ */
+function scopeOffsets({scope, events: {Q, R}}: Trace): number[] {
+    if (scope === 'globally' || scope === 'beforer') return [0]
+    if (scope === 'afterq') return Q.length ? [Q[0]] : []
+    // betweenqandr / afterquntilr: a Q opens an instance unless one is already open, the next later R closes it
+    const offsets: number[] = []
+    let i = 0
+    while (i >= 0 && i < Q.length) {
+        const open = Q[i]
+        const close = R.find(r => r > open)
+        // Between Q and R only counts scopes that are closed again, After Q Until R also counts open ones
+        if (close !== undefined || scope === 'afterquntilr') offsets.push(open)
+        if (close === undefined) break
+        i = Q.findIndex(q => q >= close)
+    }
+    return offsets
+}
+
 function renderSvg(trace: Trace): string {
     const {points, timeBounds: [lo, hi], threshold} = trace
+    const offsets = scopeOffsets(trace)
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
@@ -224,15 +290,24 @@ function renderSvg(trace: Trace): string {
                 symbol: 'none',
                 lineStyle: dashed,
                 data: [
-                    {xAxis: lo, label: {show: false}},
-                    {xAxis: hi, label: {show: false}},
+                    ...offsets.flatMap(o => [
+                        {xAxis: o + lo, label: {show: false}},
+                        {xAxis: o + hi, label: {show: false}},
+                    ]),
                     {yAxis: threshold.value, label: {formatter: `${threshold.op} ${threshold.value}`, color: COLORS.guide}},
                 ],
             },
             markArea: {
                 silent: true,
-                itemStyle: {color: COLORS.window},
-                data: [[{xAxis: lo}, {xAxis: hi}]],
+                data: [
+                    ...offsets.map(o => [{xAxis: o + lo, itemStyle: {color: COLORS.window}}, {xAxis: o + hi}]),
+                    // One band per scope event occurrence, one timestep wide and centred on it
+                    ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
+                        xAxis: Math.max(0, t - 0.5),
+                        itemStyle: {color: COLORS.event[event].band},
+                        label: {show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label},
+                    }, {xAxis: Math.min(lastTimestep, t + 0.5)}])),
+                ],
             },
         }],
     })
@@ -251,6 +326,7 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             id: trace.id,
             svg: renderSvg(trace),
             metric: trace.metric,
+            events: trace.events,
             timeBounds: trace.timeBounds,
             threshold: trace.threshold,
             verdicts: trace.verdicts,
