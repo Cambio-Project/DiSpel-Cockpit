@@ -1,2 +1,2 @@
-Basic: false
-Conservative: false
+Basic: true
+Conservative: true

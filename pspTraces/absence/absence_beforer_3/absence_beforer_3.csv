@@ -1,6 +1,6 @@
 timestep, response_time, deployment_ended
 0, 30, 0
-1, 40, 1
+1, 40, 0
 2, 25, 0
 3, 30, 0
 4, 60, 0
@@ -9,7 +9,7 @@ timestep, response_time, deployment_ended
 7, 30, 0
 8, 40, 0
 9, 45, 0
-10, 43, 1
+10, 43, 0
 11, 22, 0
 12, 45, 0
 13, 20, 0
