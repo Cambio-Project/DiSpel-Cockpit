@@ -8,7 +8,8 @@
  * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
  * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
- * with a background band, and the time bound is drawn relative to the opening of each scope instance. A window
+ * with a background band, and the time bound is drawn relative to the opening of each scope instance. Bands and
+ * windows extend half a timestep beyond the timesteps they include, since both are inclusive. A window
  * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
  * that R comes before the window would open.
  */
@@ -42,8 +43,9 @@ type SubType = typeof SUB_TYPES[number]
 const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R'} as const
 type EventColumn = keyof typeof EVENT_COLUMNS
 type ScopeEvent = typeof EVENT_COLUMNS[EventColumn]
-// Each scope event occurrence is drawn as a band one timestep wide, centred on its timestep
-const EVENT_HALF_WIDTH = 0.5
+// Scope event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
+// on their edge is visibly inside. An event occurrence is thus drawn as a band one timestep wide, centred on it.
+const HALF_TIMESTEP = 0.5
 // The event columns a trace of each scope must have, no more and no fewer
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
@@ -256,15 +258,16 @@ function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
 }
 
 /**
- * The [start, end] of the time-bound window of each scope instance. A window ends where the band of the R
- * closing its instance begins, and at the end of the trace. Windows that would be empty are left out.
+ * The [start, end] of the time-bound window of each scope instance. The bounds are inclusive, so a window
+ * extends half a timestep beyond each of them, like the scope event bands. A window ends where the band of the
+ * R closing its instance begins, and at the end of the trace. Windows that would be empty are left out.
  */
 function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
     const [lo, hi] = trace.timeBounds
     return scopeInstances(trace).flatMap(({open, close}): [number, number][] => {
-        const start = open + lo
-        if (close !== undefined && start >= close) return []
-        const end = Math.min(open + hi, close !== undefined ? close - EVENT_HALF_WIDTH : Infinity, lastTimestep)
+        if (close !== undefined && open + lo >= close) return []
+        const start = Math.max(0, open + lo - HALF_TIMESTEP)
+        const end = Math.min(open + hi + HALF_TIMESTEP, close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
         return start > end ? [] : [[start, end]]
     })
 }
@@ -327,10 +330,10 @@ function renderSvg(trace: Trace): string {
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
                     // One band per scope event occurrence, one timestep wide and centred on it
                     ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
-                        xAxis: Math.max(0, t - EVENT_HALF_WIDTH),
+                        xAxis: Math.max(0, t - HALF_TIMESTEP),
                         itemStyle: {color: COLORS.event[event].band},
                         label: {show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label},
-                    }, {xAxis: Math.min(lastTimestep, t + EVENT_HALF_WIDTH)}])),
+                    }, {xAxis: Math.min(lastTimestep, t + HALF_TIMESTEP)}])),
                 ],
             },
         }],
