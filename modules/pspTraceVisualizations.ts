@@ -242,7 +242,8 @@ function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
-    if (scope === 'afterq') return Q.length ? [{open: Q[0]}] : []
+    // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound
+    if (scope === 'afterq') return Q.map(open => ({open}))
     // betweenqandr / afterquntilr: a Q opens an instance unless one is already open, the next later R closes it
     const instances: ScopeInstance[] = []
     let i = 0
