@@ -244,18 +244,13 @@ function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
     // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound
     if (scope === 'afterq') return Q.map(open => ({open}))
-    // betweenqandr / afterquntilr: a Q opens an instance unless one is already open, the next later R closes it
-    const instances: ScopeInstance[] = []
-    let i = 0
-    while (i >= 0 && i < Q.length) {
-        const open = Q[i]
+    // Between Q and R / After Q Until R: like After Q, every Q opens its own instance (each Q triggers the
+    // obligation), closed by the next later R
+    return Q.flatMap(open => {
         const close = R.find(r => r > open)
         // Between Q and R only counts scopes that are closed again, After Q Until R also counts open ones
-        if (close !== undefined || scope === 'afterquntilr') instances.push({open, close})
-        if (close === undefined) break
-        i = Q.findIndex(q => q >= close)
-    }
-    return instances
+        return close !== undefined || scope === 'afterquntilr' ? [{open, close}] : []
+    })
 }
 
 /**
