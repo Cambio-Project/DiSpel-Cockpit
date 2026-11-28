@@ -55,6 +55,9 @@ function opensWithQ(scope) {
         <div class="min-h-32 mt-4">
           <div v-if="tracesFor(scope).length" class="grid grid-cols-1 xl:grid-cols-2 gap-4">
             <UCard v-for="trace in tracesFor(scope)" :key="trace.id">
+              <template #header>
+                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ trace.title }}</h3>
+              </template>
               <!-- Trusted markup: rendered from the files in pspTraces/ at build time -->
               <div class="trace-svg" v-html="trace.svg"/>
               <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">

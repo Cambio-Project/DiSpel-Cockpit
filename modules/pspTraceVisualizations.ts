@@ -11,7 +11,8 @@
  * with a background band, and the time bound is drawn relative to the opening of each scope instance. Bands and
  * windows extend half a timestep beyond the timesteps they include, since both are inclusive. A window
  * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
- * that R comes before the window would open.
+ * that R comes before the window would open. For Before R, the Basic sub-type ignores an R before the lower
+ * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -67,6 +68,8 @@ const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
 interface Trace {
     id: string
     index: number
+    /** Names the case the trace shows, shown above its chart. */
+    title: string
     pattern: string
     scope: string
     metric: string
@@ -148,6 +151,12 @@ function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metri
     return {metric: columns[1], points, events}
 }
 
+function parseTitle(file: string): string {
+    const lines = readLines(file)
+    if (lines.length !== 1) throw new TraceError(file, 'expected a single line with the title')
+    return lines[0]
+}
+
 function parseTimeBounds(file: string): [number, number] {
     const lines = readLines(file)
     const parts = lines[0]?.split(',') ?? []
@@ -221,6 +230,7 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
     return {
         id,
         index: Number(index),
+        title: parseTitle(file('_title.txt')),
         pattern,
         scope,
         ...parseCsv(file('.csv'), SCOPE_EVENT_COLUMNS[scope]),
@@ -268,11 +278,26 @@ function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
     })
 }
 
+/**
+ * Before R's Basic sub-type is mapped to `◇[lo,∞]R → …`, so it ignores an R before the lower bound and its scope
+ * ends at the first R at or after it. Conservative ends at the first R. Returns Basic's window only when it
+ * differs from the one boundWindows draws, i.e. when the first R comes before the lower bound and a later R exists.
+ */
+function basicBeforeWindow({scope, timeBounds: [lo, hi], events: {R}}: Trace, lastTimestep: number): [number, number] | null {
+    if (scope !== 'beforer' || !R.length || R[0] >= lo) return null
+    const close = R.find(r => r >= lo)
+    if (close === undefined || close === lo) return null
+    const start = lo - HALF_TIMESTEP
+    const end = Math.min(hi + HALF_TIMESTEP, close - HALF_TIMESTEP, lastTimestep)
+    return start > end ? null : [start, end]
+}
+
 function renderSvg(trace: Trace): string {
     const {points, timeBounds: [lo, hi], threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
     const windows = boundWindows(trace, lastTimestep)
+    const basicWindow = basicBeforeWindow(trace, lastTimestep)
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [7, 10], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
@@ -324,6 +349,11 @@ function renderSvg(trace: Trace): string {
                 silent: true,
                 data: [
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
+                    ...(basicWindow ? [[{
+                        xAxis: basicWindow[0],
+                        itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
+                        label: {show: true, position: 'insideTop', formatter: 'Basic', color: COLORS.guide},
+                    }, {xAxis: basicWindow[1]}]] : []),
                     // One band per scope event occurrence, one timestep wide and centred on it
                     ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
                         xAxis: Math.max(0, t - HALF_TIMESTEP),
@@ -347,6 +377,7 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
         const byScope = manifest[trace.pattern] ??= {}
         ;(byScope[trace.scope] ??= []).push({
             id: trace.id,
+            title: trace.title,
             svg: renderSvg(trace),
             metric: trace.metric,
             events: trace.events,
