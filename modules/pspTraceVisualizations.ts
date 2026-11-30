@@ -252,7 +252,8 @@ function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
-    // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound
+    // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound. Existence is
+    // mapped to ◇(Q ∧ …) instead, so one instance with P is enough, but each Q still opens its own window
     if (scope === 'afterq') return Q.map(open => ({open}))
     // Between Q and R / After Q Until R: like After Q, every Q opens its own instance (each Q triggers the
     // obligation), closed by the next later R
