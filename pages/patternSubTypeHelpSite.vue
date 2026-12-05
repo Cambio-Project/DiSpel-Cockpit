@@ -53,27 +53,33 @@ function opensWithQ(scope) {
       <section v-for="scope in scopes" :key="scope.value" :data-scope="scope.value">
         <UDivider :label="scope.label"/>
         <div class="min-h-32 mt-4">
-          <div v-if="tracesFor(scope).length" class="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <UCard v-for="trace in tracesFor(scope)" :key="trace.id">
+          <!-- Two rows, filled column by column, that scroll sideways. The padding keeps the cards' ring and
+               shadow from being clipped by the scroll container and leaves room for the scrollbar. -->
+          <div v-if="tracesFor(scope).length"
+               class="grid grid-rows-[auto_auto] grid-flow-col auto-cols-[min(24.5rem,85vw)] gap-4 overflow-x-auto snap-x p-1 pb-3">
+            <!-- 24.5rem: the 360px chart (CHART_WIDTH in modules/pspTraceVisualizations.ts) plus the body padding.
+                 Nuxt UI merges these paddings into its defaults, hence the sm: variants. -->
+            <UCard v-for="trace in tracesFor(scope)" :key="trace.id" class="snap-start"
+                   :ui="{header: {padding: 'px-4 py-3 sm:px-4'}, body: {padding: 'p-4 sm:p-4'}}">
               <template #header>
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ trace.title }}</h3>
               </template>
               <!-- Trusted markup: rendered from the files in pspTraces/ at build time -->
               <div class="trace-svg" v-html="trace.svg"/>
-              <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
+              <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-2 h-2 rounded-full bg-red-600 align-middle mr-1"/>
                 P holds: {{ trace.metric }} {{ trace.threshold.op }} {{ trace.threshold.value }}.
                 Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="trace.boundFromP"> after P becomes satisfied</template><template v-else-if="opensWithQ(scope)"> after Q</template>.
               </p>
               <p v-for="event in scopeEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
-                 class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+                 class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span :class="['inline-block w-3 h-3 rounded-sm align-middle mr-1', event.swatch]"/>
                 {{ event.key }}: {{ event.label }} at t = {{ trace.events[event.key].join(', ') }}.
               </p>
-              <div class="flex flex-wrap gap-6 mt-3">
-                <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-sm">
-                  <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle" class="w-5 h-5 text-green-600"/>
-                  <UIcon v-else name="i-heroicons-x-circle" class="w-5 h-5 text-red-600"/>
+              <div class="flex flex-wrap gap-4 mt-3">
+                <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-xs">
+                  <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle" class="w-4 h-4 text-green-600"/>
+                  <UIcon v-else name="i-heroicons-x-circle" class="w-4 h-4 text-red-600"/>
                   <span class="text-gray-900 dark:text-white">{{ subType }}</span>
                   <span class="sr-only">{{ trace.verdicts[subType] ? 'satisfied' : 'violated' }}</span>
                 </div>

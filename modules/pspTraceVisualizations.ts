@@ -87,6 +87,10 @@ interface Trace {
     verdicts: Partial<Record<SubType, boolean>>
 }
 
+// The chart is shown at 1:1, so the card width in pages/patternSubTypeHelpSite.vue is CHART_WIDTH plus its padding
+const CHART_WIDTH = 360
+const CHART_HEIGHT = 200
+
 const COLORS = {
     line: '#374151',
     point: '#374151',
@@ -349,29 +353,30 @@ function renderSvg(trace: Trace): string {
         ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
     ]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
-    const axisLine = {symbol: ['none', 'arrow'], symbolSize: [7, 10], lineStyle: {color: COLORS.axis}}
+    const axisLine = {symbol: ['none', 'arrow'], symbolSize: [6, 8], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
 
-    const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: 640, height: 300})
+    const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: CHART_WIDTH, height: CHART_HEIGHT})
     chart.setOption({
         animation: false,
         textStyle: {fontFamily: 'ui-sans-serif, system-ui, sans-serif'},
         title: {
             text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · [${lo}, ${hi}]`,
             left: 'center',
-            textStyle: {fontSize: 13, fontWeight: 600, color: COLORS.axis},
+            textStyle: {fontSize: 12, fontWeight: 600, color: COLORS.axis},
         },
-        grid: {left: 56, right: 48, top: 48, bottom: 44},
+        grid: {left: 48, right: 36, top: 34, bottom: 34},
         xAxis: {
             type: 'value', min: 0, max: lastTimestep, interval: xInterval,
-            name: 'timestep', nameLocation: 'middle', nameGap: 26,
+            name: 'timestep', nameLocation: 'middle', nameGap: 22,
             axisLine, axisTick: {show: true}, splitLine: {show: false},
             axisLabel: {showMaxLabel: lastTimestep % xInterval === 0},
         },
         yAxis: {
             type: 'value', min: 0, max: Math.max(100, Math.ceil(maxValue / 20) * 20),
-            name: trace.metric, nameLocation: 'end', nameGap: 12,
-            nameTextStyle: {align: 'left', color: COLORS.axis},
+            // Along the axis: at its top end the name would run into the centred title of the narrow chart
+            name: trace.metric, nameLocation: 'middle', nameRotate: 90, nameGap: 32,
+            nameTextStyle: {color: COLORS.axis},
             axisLine: {...axisLine, show: true}, axisTick: {show: true}, splitLine: {show: false},
         },
         series: [{
@@ -381,8 +386,8 @@ function renderSvg(trace: Trace): string {
             showAllSymbol: true,
             lineStyle: {color: COLORS.line, width: 1.5},
             data: points.map(([t, v]) => holds(v, threshold.value)
-                ? {value: [t, v], symbolSize: 7, itemStyle: {color: COLORS.pointHolds}}
-                : {value: [t, v], symbolSize: 5, itemStyle: {color: COLORS.point}}),
+                ? {value: [t, v], symbolSize: 6, itemStyle: {color: COLORS.pointHolds}}
+                : {value: [t, v], symbolSize: 4, itemStyle: {color: COLORS.point}}),
             markLine: {
                 silent: true,
                 symbol: 'none',
