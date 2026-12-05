@@ -339,6 +339,8 @@ function renderSvg(trace: Trace): string {
     const {points, timeBounds: [lo, hi], threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
+    // A tick every 5 timesteps, or every timestep if that would leave a trace with only the tick at 0
+    const xInterval = lastTimestep < 5 ? 1 : 5
     const windows = boundWindows(trace, lastTimestep)
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
     // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
@@ -361,10 +363,10 @@ function renderSvg(trace: Trace): string {
         },
         grid: {left: 56, right: 48, top: 48, bottom: 44},
         xAxis: {
-            type: 'value', min: 0, max: lastTimestep, interval: 5,
+            type: 'value', min: 0, max: lastTimestep, interval: xInterval,
             name: 'timestep', nameLocation: 'middle', nameGap: 26,
             axisLine, axisTick: {show: true}, splitLine: {show: false},
-            axisLabel: {showMaxLabel: lastTimestep % 5 === 0},
+            axisLabel: {showMaxLabel: lastTimestep % xInterval === 0},
         },
         yAxis: {
             type: 'value', min: 0, max: Math.max(100, Math.ceil(maxValue / 20) * 20),
