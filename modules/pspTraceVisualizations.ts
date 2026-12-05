@@ -8,7 +8,8 @@
  * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
  * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
- * with a background band, and the time bound is drawn relative to the opening of each scope instance. Bands and
+ * with a background band, and the time bound is drawn relative to the opening of each scope instance (for
+ * Minimum Duration: to each timestep at which P becomes satisfied, see P_ANCHORED_PATTERNS). Bands and
  * windows extend half a timestep beyond the timesteps they include, since both are inclusive. A window
  * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
  * that R comes before the window would open. For Before R, the Basic sub-type ignores an R before the lower
@@ -37,6 +38,9 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
     'ResponseInvariance', 'Precedence', 'PrecedenceChain1N', 'PrecedenceChainN1', 'RelaxedPrecedenceChain1N',
     'RelaxedPrecedenceChainN1', 'Until',
 ].map(p => [p.toLowerCase(), p]))
+// Patterns whose time bound is measured from each timestep at which P becomes satisfied, not from the opening of
+// the scope. Minimum Duration is mapped to ☐(P ∨ (¬P W ☐[lo,hi] P)).
+const P_ANCHORED_PATTERNS = new Set(['minimumduration'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -265,27 +269,51 @@ function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
 }
 
 /**
- * The [start, end] of the time-bound window of each scope instance. The bounds are inclusive, so a window
- * extends half a timestep beyond each of them, like the scope event bands. A window ends where the band of the
- * R closing its instance begins, and at the end of the trace. Windows that would be empty are left out.
+ * The timesteps a scope instance's time bounds are measured from: its opening, or for P_ANCHORED_PATTERNS every
+ * timestep inside it at which P becomes satisfied. A P that already holds when the instance opens doesn't count,
+ * because Basic doesn't constrain it (the disjunct P holds there).
  */
-function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
-    const [lo, hi] = trace.timeBounds
-    return scopeInstances(trace).flatMap(({open, close}): [number, number][] => {
-        if (close !== undefined && open + lo >= close) return []
-        const start = Math.max(0, open + lo - HALF_TIMESTEP)
-        const end = Math.min(open + hi + HALF_TIMESTEP, close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
-        return start > end ? [] : [[start, end]]
-    })
+function boundOrigins(trace: Trace, {open, close}: ScopeInstance): number[] {
+    if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return [open]
+    const {points} = trace
+    return points
+        .filter((p, i) => i > 0 && p[0] > open && (close === undefined || p[0] < close) && pHolds(trace, p) && !pHolds(trace, points[i - 1]))
+        .map(([t]) => t)
 }
+
+function pHolds({threshold}: Trace, [, v]: [number, number]): boolean {
+    return OPERATORS[threshold.op](v, threshold.value)
+}
+
+/**
+ * The [start, end] of the time-bound window measured from origin, in a scope instance closed at close. The bounds
+ * are inclusive, so a window extends half a timestep beyond each of them, like the scope event bands. A window
+ * ends where the band of the R closing its instance begins, and at the end of the trace. Null if it would be empty.
+ */
+function boundWindow({timeBounds: [lo, hi]}: Trace, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
+    if (close !== undefined && origin + lo >= close) return null
+    const start = Math.max(0, origin + lo - HALF_TIMESTEP)
+    const end = Math.min(origin + hi + HALF_TIMESTEP, close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
+    return start > end ? null : [start, end]
+}
+
+/** The time-bound windows of all scope instances (see boundOrigins and boundWindow). */
+function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    return scopeInstances(trace).flatMap(instance => boundOrigins(trace, instance).flatMap(origin => {
+        const window = boundWindow(trace, origin, instance.close, lastTimestep)
+        return window ? [window] : []
+    }))
+}
+
 
 /**
  * Before R's Basic sub-type is mapped to `◇[lo,∞]R → …`, so it ignores an R before the lower bound and its scope
  * ends at the first R at or after it. Conservative ends at the first R. Returns Basic's window only when it
  * differs from the one boundWindows draws, i.e. when the first R comes before the lower bound and a later R exists.
  */
-function basicBeforeWindow({scope, timeBounds: [lo, hi], events: {R}}: Trace, lastTimestep: number): [number, number] | null {
-    if (scope !== 'beforer' || !R.length || R[0] >= lo) return null
+function basicBeforeWindow({pattern, scope, timeBounds: [lo, hi], events: {R}}: Trace, lastTimestep: number): [number, number] | null {
+    // Basic's window is only known for windows measured from the opening of the scope
+    if (scope !== 'beforer' || P_ANCHORED_PATTERNS.has(pattern) || !R.length || R[0] >= lo) return null
     const close = R.find(r => r >= lo)
     if (close === undefined || close === lo) return null
     const start = lo - HALF_TIMESTEP
@@ -383,6 +411,8 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             metric: trace.metric,
             events: trace.events,
             timeBounds: trace.timeBounds,
+            // The page then describes the time bound as measured from P instead of the scope opening
+            boundFromP: P_ANCHORED_PATTERNS.has(trace.pattern),
             threshold: trace.threshold,
             verdicts: trace.verdicts,
         })

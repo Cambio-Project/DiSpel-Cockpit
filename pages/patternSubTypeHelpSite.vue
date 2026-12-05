@@ -63,7 +63,7 @@ function opensWithQ(scope) {
               <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-2 h-2 rounded-full bg-red-600 align-middle mr-1"/>
                 P holds: {{ trace.metric }} {{ trace.threshold.op }} {{ trace.threshold.value }}.
-                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="opensWithQ(scope)"> after Q</template>.
+                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="trace.boundFromP"> after P becomes satisfied</template><template v-else-if="opensWithQ(scope)"> after Q</template>.
               </p>
               <p v-for="event in scopeEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
                  class="mt-1 text-sm text-gray-500 dark:text-gray-400">
