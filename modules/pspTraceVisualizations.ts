@@ -14,6 +14,8 @@
  * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
  * that R comes before the window would open. For Before R, the Basic sub-type ignores an R before the lower
  * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
+ * Likewise for Minimum Duration, only Conservative constrains a P that already holds when the scope opens, so its
+ * window from the opening is drawn as a dashed outline labelled "Conservative".
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -305,6 +307,18 @@ function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
     }))
 }
 
+/**
+ * For P_ANCHORED_PATTERNS, Conservative also constrains a P that already holds when a scope instance opens
+ * (`P → ☐[lo,hi](P ∧ …)` at the opening), which Basic and Liberal leave free. Returns those windows.
+ */
+function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return []
+    return scopeInstances(trace).flatMap(({open, close}) => {
+        const point = trace.points.find(([t]) => t === open)
+        const window = point && pHolds(trace, point) ? boundWindow(trace, open, close, lastTimestep) : null
+        return window ? [window] : []
+    })
+}
 
 /**
  * Before R's Basic sub-type is mapped to `◇[lo,∞]R → …`, so it ignores an R before the lower bound and its scope
@@ -327,6 +341,11 @@ function renderSvg(trace: Trace): string {
     const lastTimestep = points[points.length - 1][0]
     const windows = boundWindows(trace, lastTimestep)
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
+    // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
+    const subTypeWindows: { subType: SubType, window: [number, number] }[] = [
+        ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
+        ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
+    ]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [7, 10], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
@@ -378,11 +397,12 @@ function renderSvg(trace: Trace): string {
                 silent: true,
                 data: [
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
-                    ...(basicWindow ? [[{
-                        xAxis: basicWindow[0],
+                    ...subTypeWindows.map(({subType, window: [start, end]}) => [{
+                        xAxis: start,
                         itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
-                        label: {show: true, position: 'insideTop', formatter: 'Basic', color: COLORS.guide},
-                    }, {xAxis: basicWindow[1]}]] : []),
+                        // Left-aligned: a centred label would overlap the y-axis when a narrow window starts at 0
+                        label: {show: true, position: 'insideTopLeft', formatter: subType, color: COLORS.guide},
+                    }, {xAxis: end}]),
                     // One band per scope event occurrence, one timestep wide and centred on it
                     ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
                         xAxis: Math.max(0, t - HALF_TIMESTEP),
