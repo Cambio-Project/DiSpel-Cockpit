@@ -9,13 +9,13 @@
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
  * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
  * with a background band, and the time bound is drawn relative to the opening of each scope instance (for
- * Minimum Duration: to each timestep at which P becomes satisfied, see P_ANCHORED_PATTERNS). Bands and
+ * Minimum/Maximum Duration: to each timestep at which P becomes satisfied, see P_ANCHORED_PATTERNS). Bands and
  * windows extend half a timestep beyond the timesteps they include, since both are inclusive. A window
  * ends at the R that closes its instance (R's own timestep is outside the scope) and is not drawn at all if
  * that R comes before the window would open. For Before R, the Basic sub-type ignores an R before the lower
  * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
- * Likewise for Minimum Duration, only Conservative constrains a P that already holds when the scope opens, so its
- * window from the opening is drawn as a dashed outline labelled "Conservative".
+ * Likewise for Minimum/Maximum Duration, only Conservative constrains a P that already holds when the scope opens,
+ * so its window from the opening is drawn as a dashed outline labelled "Conservative".
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -41,8 +41,9 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
     'RelaxedPrecedenceChainN1', 'Until',
 ].map(p => [p.toLowerCase(), p]))
 // Patterns whose time bound is measured from each timestep at which P becomes satisfied, not from the opening of
-// the scope. Minimum Duration is mapped to ☐(P ∨ (¬P W ☐[lo,hi] P)).
-const P_ANCHORED_PATTERNS = new Set(['minimumduration'])
+// the scope. Minimum Duration is mapped to ☐(P ∨ (¬P W ☐[lo,hi] P)), Maximum Duration to
+// ☐(P ∨ (¬P W (P ∧ ◇[lo,hi] ¬P))).
+const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -313,7 +314,8 @@ function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
 
 /**
  * For P_ANCHORED_PATTERNS, Conservative also constrains a P that already holds when a scope instance opens
- * (`P → ☐[lo,hi](P ∧ …)` at the opening), which Basic and Liberal leave free. Returns those windows.
+ * (`P → ☐[lo,hi](P ∧ …)` for Minimum Duration, `P → ◇[lo,hi](¬P ∨ …)` for Maximum Duration, at the opening),
+ * which Basic and Liberal leave free. Returns those windows.
  */
 function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number, number][] {
     if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return []
