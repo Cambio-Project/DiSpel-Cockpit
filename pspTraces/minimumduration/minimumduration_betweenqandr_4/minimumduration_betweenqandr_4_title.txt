@@ -1,1 +1,1 @@
-No R: the scope never closes
+R ends the window early

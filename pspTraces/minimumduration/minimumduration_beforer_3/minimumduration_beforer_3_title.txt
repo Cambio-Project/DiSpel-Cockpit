@@ -1,1 +1,1 @@
-No R: nothing to check
+R ends the window early

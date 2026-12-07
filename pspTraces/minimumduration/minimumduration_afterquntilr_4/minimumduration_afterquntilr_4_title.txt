@@ -1,1 +1,1 @@
-No R: the window is still checked
+R ends the window early

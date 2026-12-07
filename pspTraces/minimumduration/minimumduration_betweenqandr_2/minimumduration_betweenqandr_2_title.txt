@@ -1,1 +1,1 @@
-Every Q-to-R scope is checked
+Q is inclusive: only Conservative fails
