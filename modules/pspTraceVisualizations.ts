@@ -16,6 +16,8 @@
  * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
  * Likewise for Minimum/Maximum Duration, only Conservative constrains a P that already holds when the scope opens,
  * so its window from the opening is drawn as a dashed outline labelled "Conservative".
+ * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their traces give the
+ * bound k in `<id>_count.txt` instead of a time bound, and the window spans each whole scope instance.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -44,6 +46,12 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
 // the scope. Minimum Duration is mapped to ☐(P ∨ (¬P W ☐[lo,hi] P)), Maximum Duration to
 // ☐(P ∨ (¬P W (P ∧ ◇[lo,hi] ¬P))).
 const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
+// Patterns that bound how often P holds in a scope instance ("at most k times") instead of when. Their mappings
+// ignore the time bound, so a trace gives k in <id>_count.txt instead of <id>_timebounds.txt, and its window spans
+// the whole scope instance. Bounded Existence counts the blocks in which P holds, Bounded Event Existence every
+// timestep at which P holds (see COUNTS_TIMESTEPS).
+const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
+const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -83,7 +91,10 @@ interface Trace {
     points: [number, number][]
     /** Timesteps at which each scope event occurs. */
     events: Record<ScopeEvent, number[]>
-    timeBounds: [number, number]
+    /** Null for COUNT_PATTERNS, which have count instead. */
+    timeBounds: [number, number] | null
+    /** How often P may hold in a scope instance, for COUNT_PATTERNS only. */
+    count: number | null
     threshold: { op: Operator, value: number }
     verdicts: Partial<Record<SubType, boolean>>
 }
@@ -178,6 +189,14 @@ function parseTimeBounds(file: string): [number, number] {
     return [lo, hi]
 }
 
+function parseCount(file: string): number {
+    const lines = readLines(file)
+    if (lines.length !== 1) throw new TraceError(file, 'expected a single line with the count')
+    const count = parseNumber(lines[0], file, 'count')
+    if (!Number.isInteger(count) || count < 1) throw new TraceError(file, `count ${count} is not a positive integer`)
+    return count
+}
+
 function parseThreshold(file: string): Trace['threshold'] {
     const lines = readLines(file)
     const match = lines.length === 1 ? lines[0].match(/^(>=|<=|==|>|<)\s*(.+)$/) : null
@@ -238,6 +257,7 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         return null
     }
     const file = (suffix: string) => join(dir, `${id}${suffix}`)
+    const counted = COUNT_PATTERNS.has(pattern)
     return {
         id,
         index: Number(index),
@@ -245,7 +265,8 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         pattern,
         scope,
         ...parseCsv(file('.csv'), SCOPE_EVENT_COLUMNS[scope]),
-        timeBounds: parseTimeBounds(file('_timebounds.txt')),
+        timeBounds: counted ? null : parseTimeBounds(file('_timebounds.txt')),
+        count: counted ? parseCount(file('_count.txt')) : null,
         threshold: parseThreshold(file('_threshold.txt')),
         verdicts: parseVerdicts(file('_verdicts.txt')),
     }
@@ -259,19 +280,29 @@ interface ScopeInstance {
 }
 
 /** The scope instances of a trace. Empty if the scope never opens (or, for Before R, never closes). */
-function scopeInstances({scope, events: {Q, R}}: Trace): ScopeInstance[] {
+function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[] {
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
+    // COUNT_PATTERNS count from the first Q to the end of the trace (☐¬Q ∨ (¬Q U (Q ∧ …))), so a later Q
+    // doesn't restart the count
+    if (scope === 'afterq' && COUNT_PATTERNS.has(pattern)) return Q.length ? [{open: Q[0]}] : []
     // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound. Existence is
     // mapped to ◇(Q ∧ …) instead, so one instance with P is enough, but each Q still opens its own window
     if (scope === 'afterq') return Q.map(open => ({open}))
     // Between Q and R / After Q Until R: like After Q, every Q opens its own instance (each Q triggers the
     // obligation), closed by the next later R
-    return Q.flatMap(open => {
+    const instances = Q.flatMap(open => {
         const close = R.find(r => r > open)
         // Between Q and R only counts scopes that are closed again, After Q Until R also counts open ones
         return close !== undefined || scope === 'afterquntilr' ? [{open, close}] : []
+    })
+    if (!COUNT_PATTERNS.has(pattern)) return instances
+    // For COUNT_PATTERNS, the instance of a later Q before the R is part of the earlier one's and adds no count
+    // of its own, so it is merged into it
+    return instances.filter((instance, i) => {
+        const previous = instances[i - 1]
+        return !previous || (previous.close !== undefined && instance.open >= previous.close)
     })
 }
 
@@ -296,8 +327,10 @@ function pHolds({threshold}: Trace, [, v]: [number, number]): boolean {
  * The [start, end] of the time-bound window measured from origin, in a scope instance closed at close. The bounds
  * are inclusive, so a window extends half a timestep beyond each of them, like the scope event bands. A window
  * ends where the band of the R closing its instance begins, and at the end of the trace. Null if it would be empty.
+ * COUNT_PATTERNS have no time bound, so their window spans the whole scope instance.
  */
-function boundWindow({timeBounds: [lo, hi]}: Trace, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
+function boundWindow({timeBounds}: Trace, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
+    const [lo, hi] = timeBounds ?? [0, Infinity]
     if (close !== undefined && origin + lo >= close) return null
     const start = Math.max(0, origin + lo - HALF_TIMESTEP)
     const end = Math.min(origin + hi + HALF_TIMESTEP, close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
@@ -331,9 +364,11 @@ function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number
  * ends at the first R at or after it. Conservative ends at the first R. Returns Basic's window only when it
  * differs from the one boundWindows draws, i.e. when the first R comes before the lower bound and a later R exists.
  */
-function basicBeforeWindow({pattern, scope, timeBounds: [lo, hi], events: {R}}: Trace, lastTimestep: number): [number, number] | null {
-    // Basic's window is only known for windows measured from the opening of the scope
-    if (scope !== 'beforer' || P_ANCHORED_PATTERNS.has(pattern) || !R.length || R[0] >= lo) return null
+function basicBeforeWindow({pattern, scope, timeBounds, events: {R}}: Trace, lastTimestep: number): [number, number] | null {
+    // Basic's window is only known for time bounds measured from the opening of the scope
+    if (scope !== 'beforer' || !timeBounds || P_ANCHORED_PATTERNS.has(pattern)) return null
+    const [lo, hi] = timeBounds
+    if (!R.length || R[0] >= lo) return null
     const close = R.find(r => r >= lo)
     if (close === undefined || close === lo) return null
     const start = lo - HALF_TIMESTEP
@@ -342,7 +377,7 @@ function basicBeforeWindow({pattern, scope, timeBounds: [lo, hi], events: {R}}: 
 }
 
 function renderSvg(trace: Trace): string {
-    const {points, timeBounds: [lo, hi], threshold} = trace
+    const {points, timeBounds, count, threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
     // A tick every 5 timesteps, or every timestep if that would leave a trace with only the tick at 0
@@ -363,7 +398,7 @@ function renderSvg(trace: Trace): string {
         animation: false,
         textStyle: {fontFamily: 'ui-sans-serif, system-ui, sans-serif'},
         title: {
-            text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · [${lo}, ${hi}]`,
+            text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · ${timeBounds ? `[${timeBounds[0]}, ${timeBounds[1]}]` : `≤ ${count}`}`,
             left: 'center',
             textStyle: {fontSize: 12, fontWeight: 600, color: COLORS.axis},
         },
@@ -442,6 +477,9 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             timeBounds: trace.timeBounds,
             // The page then describes the time bound as measured from P instead of the scope opening
             boundFromP: P_ANCHORED_PATTERNS.has(trace.pattern),
+            count: trace.count,
+            // The page then says that every timestep at which P holds counts, not every block
+            countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),
             threshold: trace.threshold,
             verdicts: trace.verdicts,
         })

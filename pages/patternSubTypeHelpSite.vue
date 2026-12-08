@@ -69,7 +69,13 @@ function opensWithQ(scope) {
               <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-2 h-2 rounded-full bg-red-600 align-middle mr-1"/>
                 P holds: {{ trace.metric }} {{ trace.threshold.op }} {{ trace.threshold.value }}.
-                Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="trace.boundFromP"> after P becomes satisfied</template><template v-else-if="opensWithQ(scope)"> after Q</template>.
+                <!-- Bounded (Event) Existence bound how often P holds instead of when -->
+                <template v-if="trace.count != null">
+                  At most {{ trace.count }} times in the scope.<template v-if="trace.countsTimesteps"> Every timestep at which P holds counts.</template><template v-else> A block of consecutive timesteps at which P holds counts once.</template>
+                </template>
+                <template v-else>
+                  Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="trace.boundFromP"> after P becomes satisfied</template><template v-else-if="opensWithQ(scope)"> after Q</template>.
+                </template>
               </p>
               <p v-for="event in scopeEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
                  class="mt-1 text-xs text-gray-500 dark:text-gray-400">
