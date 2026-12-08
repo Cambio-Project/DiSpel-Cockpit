@@ -1,0 +1,1 @@
+Each Q-to-R scope is counted separately
