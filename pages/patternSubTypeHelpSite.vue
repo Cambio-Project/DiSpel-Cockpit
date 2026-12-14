@@ -31,14 +31,20 @@ function subTypesOf(trace) {
 }
 
 // Same colors as COLORS.event in modules/pspTraceVisualizations.ts
-const scopeEvents = [
+const traceEvents = [
   {key: 'Q', label: 'deployment started', swatch: 'bg-green-600/40'},
   {key: 'R', label: 'deployment ended', swatch: 'bg-purple-600/40'},
+  {key: 'S', label: 'instance started', swatch: 'bg-amber-600/40'},
 ];
 
-// Only scopes opened by Q measure their time bound from Q
-function opensWithQ(scope) {
-  return ['AfterQ', 'BetweenQandR', 'AfterQUntilR'].includes(scope.value);
+// What the time bound is measured from, appended to it. Only scopes opened by Q measure it from Q.
+function boundOrigin(trace, scope) {
+  switch (trace.boundFrom) {
+    case 'rise': return ' after P becomes satisfied';
+    case 'afterP': return ' after each P';
+    case 'beforeP': return ' before each P';
+    default: return ['AfterQ', 'BetweenQandR', 'AfterQUntilR'].includes(scope.value) ? ' after Q' : '';
+  }
 }
 </script>
 
@@ -74,10 +80,10 @@ function opensWithQ(scope) {
                   At most {{ trace.count }} times in the scope.<template v-if="trace.countsTimesteps"> Every timestep at which P holds counts.</template><template v-else> A block of consecutive timesteps at which P holds counts once.</template>
                 </template>
                 <template v-else>
-                  Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]<template v-if="trace.boundFromP"> after P becomes satisfied</template><template v-else-if="opensWithQ(scope)"> after Q</template>.
+                  Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}.
                 </template>
               </p>
-              <p v-for="event in scopeEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
+              <p v-for="event in traceEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
                  class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span :class="['inline-block w-3 h-3 rounded-sm align-middle mr-1', event.swatch]"/>
                 {{ event.key }}: {{ event.label }} at t = {{ trace.events[event.key].join(', ') }}.

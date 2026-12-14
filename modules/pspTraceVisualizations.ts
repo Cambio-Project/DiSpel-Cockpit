@@ -18,6 +18,9 @@
  * so its window from the opening is drawn as a dashed outline labelled "Conservative".
  * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their traces give the
  * bound k in `<id>_count.txt` instead of a time bound, and the window spans each whole scope instance.
+ * Response and Precedence relate P to a second event S (see S_PATTERNS): their traces have the additional column
+ * `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
+ * after each P for Response and before each P for Precedence.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -52,17 +55,21 @@ const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 // timestep at which P holds (see COUNTS_TIMESTEPS).
 const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
 const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
+// Patterns that relate P to a second event S, with the side of P on which S must occur. Their time bound is measured
+// from every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Precedence to
+// ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo].
+const S_PATTERNS: Record<string, 'after' | 'before'> = {response: 'after', precedence: 'before'}
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
-// CSV columns of the scope events: Q opens a scope, R closes it
-const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R'} as const
+// CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS
+const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R', instance_started: 'S'} as const
 type EventColumn = keyof typeof EVENT_COLUMNS
-type ScopeEvent = typeof EVENT_COLUMNS[EventColumn]
-// Scope event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
+type TraceEvent = typeof EVENT_COLUMNS[EventColumn]
+// Event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
 // on their edge is visibly inside. An event occurrence is thus drawn as a band one timestep wide, centred on it.
 const HALF_TIMESTEP = 0.5
-// The event columns a trace of each scope must have, no more and no fewer
+// The event columns a trace of each scope must have, no more and no fewer (plus S_COLUMN for S_PATTERNS)
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
     beforer: ['deployment_ended'],
@@ -70,6 +77,7 @@ const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     betweenqandr: ['deployment_started', 'deployment_ended'],
     afterquntilr: ['deployment_started', 'deployment_ended'],
 }
+const S_COLUMN: EventColumn = 'instance_started'
 
 type Operator = '>' | '>=' | '<' | '<=' | '=='
 const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
@@ -89,8 +97,8 @@ interface Trace {
     scope: string
     metric: string
     points: [number, number][]
-    /** Timesteps at which each scope event occurs. */
-    events: Record<ScopeEvent, number[]>
+    /** Timesteps at which each event occurs. S only occurs in S_PATTERNS. */
+    events: Record<TraceEvent, number[]>
     /** Null for COUNT_PATTERNS, which have count instead. */
     timeBounds: [number, number] | null
     /** How often P may hold in a scope instance, for COUNT_PATTERNS only. */
@@ -113,7 +121,8 @@ const COLORS = {
     event: {
         Q: {band: 'rgba(22, 163, 74, 0.22)', label: '#15803d'},
         R: {band: 'rgba(147, 51, 234, 0.22)', label: '#7e22ce'},
-    } satisfies Record<ScopeEvent, { band: string, label: string }>,
+        S: {band: 'rgba(217, 119, 6, 0.22)', label: '#b45309'},
+    } satisfies Record<TraceEvent, { band: string, label: string }>,
 }
 
 class TraceError extends Error {
@@ -145,7 +154,7 @@ function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metri
     const expected = eventColumns.length ? eventColumns.join(', ') : 'none'
     for (const column of extra) {
         if (!(eventColumns as string[]).includes(column)) {
-            throw new TraceError(file, `unexpected column "${column}" for this scope (expected event columns: ${expected})`)
+            throw new TraceError(file, `unexpected column "${column}" for this pattern and scope (expected event columns: ${expected})`)
         }
     }
     const duplicate = extra.find((c, i) => extra.indexOf(c) !== i)
@@ -155,7 +164,7 @@ function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metri
     if (rows.length === 0) throw new TraceError(file, 'contains no data rows')
 
     const points: [number, number][] = []
-    const events: Trace['events'] = {Q: [], R: []}
+    const events: Trace['events'] = {Q: [], R: [], S: []}
     rows.forEach((row, i) => {
         const cells = row.split(',').map(c => c.trim())
         if (cells.length !== columns.length) throw new TraceError(file, `row ${i + 2} must have exactly ${columns.length} columns`)
@@ -264,7 +273,7 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         title: parseTitle(file('_title.txt')),
         pattern,
         scope,
-        ...parseCsv(file('.csv'), SCOPE_EVENT_COLUMNS[scope]),
+        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...(pattern in S_PATTERNS ? [S_COLUMN] : [])]),
         timeBounds: counted ? null : parseTimeBounds(file('_timebounds.txt')),
         count: counted ? parseCount(file('_count.txt')) : null,
         threshold: parseThreshold(file('_threshold.txt')),
@@ -281,12 +290,14 @@ interface ScopeInstance {
 
 /** The scope instances of a trace. Empty if the scope never opens (or, for Before R, never closes). */
 function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[] {
+    // A later Q inside an open scope adds nothing for these patterns, so its instance is merged into the open one:
+    // COUNT_PATTERNS count from the first Q to the end of the scope (After Q: ☐¬Q ∨ (¬Q U (Q ∧ …))) and don't restart
+    // the count, and S_PATTERNS measure their time bound from P, so each P has the same window in both instances
+    const mergesLaterQ = COUNT_PATTERNS.has(pattern) || pattern in S_PATTERNS
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
-    // COUNT_PATTERNS count from the first Q to the end of the trace (☐¬Q ∨ (¬Q U (Q ∧ …))), so a later Q
-    // doesn't restart the count
-    if (scope === 'afterq' && COUNT_PATTERNS.has(pattern)) return Q.length ? [{open: Q[0]}] : []
+    if (scope === 'afterq' && mergesLaterQ) return Q.length ? [{open: Q[0]}] : []
     // After Q is mapped to ☐(Q → …), so every Q opens its own instance and restarts the time bound. Existence is
     // mapped to ◇(Q ∧ …) instead, so one instance with P is enough, but each Q still opens its own window
     if (scope === 'afterq') return Q.map(open => ({open}))
@@ -297,9 +308,7 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
         // Between Q and R only counts scopes that are closed again, After Q Until R also counts open ones
         return close !== undefined || scope === 'afterquntilr' ? [{open, close}] : []
     })
-    if (!COUNT_PATTERNS.has(pattern)) return instances
-    // For COUNT_PATTERNS, the instance of a later Q before the R is part of the earlier one's and adds no count
-    // of its own, so it is merged into it
+    if (!mergesLaterQ) return instances
     return instances.filter((instance, i) => {
         const previous = instances[i - 1]
         return !previous || (previous.close !== undefined && instance.open >= previous.close)
@@ -307,11 +316,14 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
 }
 
 /**
- * The timesteps a scope instance's time bounds are measured from: its opening, or for P_ANCHORED_PATTERNS every
- * timestep inside it at which P becomes satisfied. A P that already holds when the instance opens doesn't count,
- * because Basic doesn't constrain it (the disjunct P holds there).
+ * The timesteps a scope instance's time bounds are measured from: its opening, for S_PATTERNS every timestep inside
+ * it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P becomes satisfied. For the
+ * latter, a P that already holds when the instance opens doesn't count, because Basic doesn't constrain it (the
+ * disjunct P holds there).
  */
-function boundOrigins(trace: Trace, {open, close}: ScopeInstance): number[] {
+function boundOrigins(trace: Trace, instance: ScopeInstance): number[] {
+    const {open, close} = instance
+    if (trace.pattern in S_PATTERNS) return pTimesteps(trace, instance)
     if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return [open]
     const {points} = trace
     return points
@@ -321,6 +333,13 @@ function boundOrigins(trace: Trace, {open, close}: ScopeInstance): number[] {
 
 function pHolds({threshold}: Trace, [, v]: [number, number]): boolean {
     return OPERATORS[threshold.op](v, threshold.value)
+}
+
+/** The timesteps inside a scope instance at which P holds. */
+function pTimesteps(trace: Trace, {open, close}: ScopeInstance): number[] {
+    return trace.points
+        .filter(p => p[0] >= open && (close === undefined || p[0] < close) && pHolds(trace, p))
+        .map(([t]) => t)
 }
 
 /**
@@ -337,10 +356,22 @@ function boundWindow({timeBounds}: Trace, origin: number, close: number | undefi
     return start > end ? null : [start, end]
 }
 
-/** The time-bound windows of all scope instances (see boundOrigins and boundWindow). */
+/**
+ * Like boundWindow, but for Precedence, whose window [p-hi, p-lo] lies before the P at timestep p. Null if it would
+ * start before the scope instance opens: Basic doesn't constrain such an early P (see conservativeOpeningWindows).
+ */
+function precedingWindow({timeBounds}: Trace, p: number, open: number, lastTimestep: number): [number, number] | null {
+    const [lo, hi] = timeBounds!
+    if (p - hi < open) return null
+    return [Math.max(0, p - hi - HALF_TIMESTEP), Math.min(p - lo + HALF_TIMESTEP, lastTimestep)]
+}
+
+/** The time-bound windows of all scope instances (see boundOrigins, boundWindow and precedingWindow). */
 function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
     return scopeInstances(trace).flatMap(instance => boundOrigins(trace, instance).flatMap(origin => {
-        const window = boundWindow(trace, origin, instance.close, lastTimestep)
+        const window = S_PATTERNS[trace.pattern] === 'before'
+            ? precedingWindow(trace, origin, instance.open, lastTimestep)
+            : boundWindow(trace, origin, instance.close, lastTimestep)
         return window ? [window] : []
     }))
 }
@@ -348,9 +379,18 @@ function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
 /**
  * For P_ANCHORED_PATTERNS, Conservative also constrains a P that already holds when a scope instance opens
  * (`P → ☐[lo,hi](P ∧ …)` for Minimum Duration, `P → ◇[lo,hi](¬P ∨ …)` for Maximum Duration, at the opening),
- * which Basic and Liberal leave free. Returns those windows.
+ * which Basic and Liberal leave free. For Precedence, it also constrains a P less than hi timesteps after the opening
+ * (`¬P W[0,hi] S` at the opening): S must occur before or together with the first such P. Returns those windows.
  */
 function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    if (S_PATTERNS[trace.pattern] === 'before') {
+        const hi = trace.timeBounds![1]
+        return scopeInstances(trace).flatMap(instance => {
+            const [p] = pTimesteps(trace, instance)
+            if (p === undefined || p - hi >= instance.open) return []
+            return [[Math.max(0, instance.open - HALF_TIMESTEP), Math.min(p + HALF_TIMESTEP, lastTimestep)]]
+        })
+    }
     if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return []
     return scopeInstances(trace).flatMap(({open, close}) => {
         const point = trace.points.find(([t]) => t === open)
@@ -366,7 +406,7 @@ function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number
  */
 function basicBeforeWindow({pattern, scope, timeBounds, events: {R}}: Trace, lastTimestep: number): [number, number] | null {
     // Basic's window is only known for time bounds measured from the opening of the scope
-    if (scope !== 'beforer' || !timeBounds || P_ANCHORED_PATTERNS.has(pattern)) return null
+    if (scope !== 'beforer' || !timeBounds || P_ANCHORED_PATTERNS.has(pattern) || pattern in S_PATTERNS) return null
     const [lo, hi] = timeBounds
     if (!R.length || R[0] >= lo) return null
     const close = R.find(r => r >= lo)
@@ -445,13 +485,21 @@ function renderSvg(trace: Trace): string {
                         xAxis: start,
                         itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
                         // Left-aligned: a centred label would overlap the y-axis when a narrow window starts at 0
-                        label: {show: true, position: 'insideTopLeft', formatter: subType, color: COLORS.guide},
+                        // For S_PATTERNS at the bottom: at the top it would cover the letters of the Q and S inside the window
+                        label: {
+                            show: true, position: trace.pattern in S_PATTERNS ? 'insideBottomLeft' : 'insideTopLeft',
+                            formatter: subType, color: COLORS.guide,
+                        },
                     }, {xAxis: end}]),
-                    // One band per scope event occurrence, one timestep wide and centred on it
-                    ...(Object.keys(trace.events) as ScopeEvent[]).flatMap(event => trace.events[event].map(t => [{
+                    // One band per event occurrence, one timestep wide and centred on it
+                    ...(Object.keys(trace.events) as TraceEvent[]).flatMap(event => trace.events[event].map(t => [{
                         xAxis: Math.max(0, t - HALF_TIMESTEP),
                         itemStyle: {color: COLORS.event[event].band},
-                        label: {show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label},
+                        label: {
+                            show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label,
+                            // An S that shares its timestep with Q or R is labelled one line below them
+                            ...(event === 'S' && [...trace.events.Q, ...trace.events.R].includes(t) ? {distance: 19} : {}),
+                        },
                     }, {xAxis: Math.min(lastTimestep, t + HALF_TIMESTEP)}])),
                 ],
             },
@@ -461,6 +509,12 @@ function renderSvg(trace: Trace): string {
     const svg = chart.renderToSVGString().replace(/\bzr\d+-/g, `${trace.id}-`)
     chart.dispose()
     return svg
+}
+
+/** What the time bound is measured from, so that the page can describe it. */
+function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' {
+    if (pattern in S_PATTERNS) return S_PATTERNS[pattern] === 'after' ? 'afterP' : 'beforeP'
+    return P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening'
 }
 
 function generateManifest(tracesDir: string, warn: (msg: string) => void, onInvalid: (e: TraceError) => void) {
@@ -475,8 +529,7 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             metric: trace.metric,
             events: trace.events,
             timeBounds: trace.timeBounds,
-            // The page then describes the time bound as measured from P instead of the scope opening
-            boundFromP: P_ANCHORED_PATTERNS.has(trace.pattern),
+            boundFrom: boundFrom(trace),
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),
