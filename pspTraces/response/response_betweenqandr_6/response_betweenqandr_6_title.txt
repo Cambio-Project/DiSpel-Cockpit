@@ -1,1 +1,1 @@
-R ends the window early
+P outside the scope doesn't count

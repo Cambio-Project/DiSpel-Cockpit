@@ -1,1 +1,1 @@
-No R: the scope never closes
+P just before R: no time left for S

@@ -1,1 +1,1 @@
-P outside the scope doesn't count
+Q is inclusive: P at Q counts

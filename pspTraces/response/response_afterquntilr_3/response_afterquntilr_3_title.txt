@@ -1,1 +1,1 @@
-Q is inclusive: P at Q counts
+S without P: nothing to check

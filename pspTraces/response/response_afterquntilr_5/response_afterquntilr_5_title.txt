@@ -1,1 +1,1 @@
-P outside the scope doesn't count
+Every Q-to-R scope is checked

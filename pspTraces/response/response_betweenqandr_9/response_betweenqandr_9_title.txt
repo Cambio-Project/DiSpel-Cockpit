@@ -1,1 +1,1 @@
-No Q: nothing to check
+No R: the scope never closes
