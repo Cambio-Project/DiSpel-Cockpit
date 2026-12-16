@@ -83,6 +83,12 @@ function boundOrigin(trace, scope) {
                   Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}.
                 </template>
               </p>
+              <!-- Precedence only: Conservative's mapping has no lower bound here, so its outline reaches up to P -->
+              <p v-if="trace.earlyP" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>
+                Conservative only: P comes less than {{ trace.timeBounds[1] }} timesteps after the scope opens, so any S
+                from the opening up to and including P is enough. Basic ignores this P.
+              </p>
               <p v-for="event in traceEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
                  class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span :class="['inline-block w-3 h-3 rounded-sm align-middle mr-1', event.swatch]"/>

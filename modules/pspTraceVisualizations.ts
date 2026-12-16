@@ -530,6 +530,9 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             events: trace.events,
             timeBounds: trace.timeBounds,
             boundFrom: boundFrom(trace),
+            // The page then explains the dashed outline of a P that comes too early for its whole window
+            earlyP: S_PATTERNS[trace.pattern] === 'before'
+                && conservativeOpeningWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),
