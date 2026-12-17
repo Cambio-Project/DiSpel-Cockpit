@@ -83,6 +83,11 @@ function boundOrigin(trace, scope) {
                   Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}.
                 </template>
               </p>
+              <!-- Until only: the window just shows where S must occur, not where P must hold -->
+              <p v-if="trace.untilS" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                P must hold at every timestep from the opening of the scope up to the one before S, also before the
+                window. S must occur inside the window.<template v-if="trace.events.R.length"> If R ends the scope inside the window, S is no longer needed.</template>
+              </p>
               <!-- Precedence only: Conservative's mapping has no lower bound here, so its outline reaches up to P -->
               <p v-if="trace.earlyP" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>

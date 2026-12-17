@@ -18,9 +18,10 @@
  * so its window from the opening is drawn as a dashed outline labelled "Conservative".
  * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their traces give the
  * bound k in `<id>_count.txt` instead of a time bound, and the window spans each whole scope instance.
- * Response and Precedence relate P to a second event S (see S_PATTERNS): their traces have the additional column
- * `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
- * after each P for Response and before each P for Precedence.
+ * Response, Precedence and Until relate P to a second event S (see S_PATTERNS): their traces have the additional
+ * column `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
+ * after each P for Response, before each P for Precedence and after the opening of the scope instance for Until.
+ * For Until, P must also hold from the opening up to S. The chart doesn't show that, the page explains it instead.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -55,10 +56,15 @@ const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 // timestep at which P holds (see COUNTS_TIMESTEPS).
 const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
 const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
-// Patterns that relate P to a second event S, with the side of P on which S must occur. Their time bound is measured
-// from every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Precedence to
-// ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo].
-const S_PATTERNS: Record<string, 'after' | 'before'> = {response: 'after', precedence: 'before'}
+// Patterns that relate P to a second event S, with what the time bound for S is measured from. For Response and
+// Precedence that is every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Precedence to
+// ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo]. Until is mapped to P U[lo,hi] S, so its time bound
+// is measured from the opening of the scope, like for the patterns without an S.
+const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening'> = {
+    response: 'afterP',
+    precedence: 'beforeP',
+    until: 'opening',
+}
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -292,8 +298,9 @@ interface ScopeInstance {
 function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[] {
     // A later Q inside an open scope adds nothing for these patterns, so its instance is merged into the open one:
     // COUNT_PATTERNS count from the first Q to the end of the scope (After Q: ☐¬Q ∨ (¬Q U (Q ∧ …))) and don't restart
-    // the count, and S_PATTERNS measure their time bound from P, so each P has the same window in both instances
-    const mergesLaterQ = COUNT_PATTERNS.has(pattern) || pattern in S_PATTERNS
+    // the count, and Response and Precedence measure their time bound from P, so each P has the same window in both
+    // instances
+    const mergesLaterQ = COUNT_PATTERNS.has(pattern) || measuredFromEachP(pattern)
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
@@ -316,19 +323,24 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
 }
 
 /**
- * The timesteps a scope instance's time bounds are measured from: its opening, for S_PATTERNS every timestep inside
- * it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P becomes satisfied. For the
- * latter, a P that already holds when the instance opens doesn't count, because Basic doesn't constrain it (the
- * disjunct P holds there).
+ * The timesteps a scope instance's time bounds are measured from: its opening, for Response and Precedence every
+ * timestep inside it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P becomes
+ * satisfied. For the latter, a P that already holds when the instance opens doesn't count, because Basic doesn't
+ * constrain it (the disjunct P holds there).
  */
 function boundOrigins(trace: Trace, instance: ScopeInstance): number[] {
     const {open, close} = instance
-    if (trace.pattern in S_PATTERNS) return pTimesteps(trace, instance)
+    if (measuredFromEachP(trace.pattern)) return pTimesteps(trace, instance)
     if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return [open]
     const {points} = trace
     return points
         .filter((p, i) => i > 0 && p[0] > open && (close === undefined || p[0] < close) && pHolds(trace, p) && !pHolds(trace, points[i - 1]))
         .map(([t]) => t)
+}
+
+/** Whether the time bound is measured from every timestep at which P holds (Response and Precedence). */
+function measuredFromEachP(pattern: string): boolean {
+    return S_PATTERNS[pattern] === 'afterP' || S_PATTERNS[pattern] === 'beforeP'
 }
 
 function pHolds({threshold}: Trace, [, v]: [number, number]): boolean {
@@ -369,7 +381,7 @@ function precedingWindow({timeBounds}: Trace, p: number, open: number, lastTimes
 /** The time-bound windows of all scope instances (see boundOrigins, boundWindow and precedingWindow). */
 function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
     return scopeInstances(trace).flatMap(instance => boundOrigins(trace, instance).flatMap(origin => {
-        const window = S_PATTERNS[trace.pattern] === 'before'
+        const window = S_PATTERNS[trace.pattern] === 'beforeP'
             ? precedingWindow(trace, origin, instance.open, lastTimestep)
             : boundWindow(trace, origin, instance.close, lastTimestep)
         return window ? [window] : []
@@ -383,7 +395,7 @@ function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
  * (`¬P W[0,hi] S` at the opening): S must occur before or together with the first such P. Returns those windows.
  */
 function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number, number][] {
-    if (S_PATTERNS[trace.pattern] === 'before') {
+    if (S_PATTERNS[trace.pattern] === 'beforeP') {
         const hi = trace.timeBounds![1]
         return scopeInstances(trace).flatMap(instance => {
             const [p] = pTimesteps(trace, instance)
@@ -405,7 +417,8 @@ function conservativeOpeningWindows(trace: Trace, lastTimestep: number): [number
  * differs from the one boundWindows draws, i.e. when the first R comes before the lower bound and a later R exists.
  */
 function basicBeforeWindow({pattern, scope, timeBounds, events: {R}}: Trace, lastTimestep: number): [number, number] | null {
-    // Basic's window is only known for time bounds measured from the opening of the scope
+    // Basic's window is only known for time bounds measured from the opening of the scope. Until's are, but its Basic
+    // doesn't wait for a later R: (P ∧ ¬R) U[lo,hi] (S ∨ R) can't get past an R before the lower bound
     if (scope !== 'beforer' || !timeBounds || P_ANCHORED_PATTERNS.has(pattern) || pattern in S_PATTERNS) return null
     const [lo, hi] = timeBounds
     if (!R.length || R[0] >= lo) return null
@@ -513,8 +526,7 @@ function renderSvg(trace: Trace): string {
 
 /** What the time bound is measured from, so that the page can describe it. */
 function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' {
-    if (pattern in S_PATTERNS) return S_PATTERNS[pattern] === 'after' ? 'afterP' : 'beforeP'
-    return P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening'
+    return S_PATTERNS[pattern] ?? (P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening')
 }
 
 function generateManifest(tracesDir: string, warn: (msg: string) => void, onInvalid: (e: TraceError) => void) {
@@ -531,8 +543,10 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             timeBounds: trace.timeBounds,
             boundFrom: boundFrom(trace),
             // The page then explains the dashed outline of a P that comes too early for its whole window
-            earlyP: S_PATTERNS[trace.pattern] === 'before'
+            earlyP: S_PATTERNS[trace.pattern] === 'beforeP'
                 && conservativeOpeningWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
+            // The page then explains that P must hold from the opening up to S, which the chart doesn't show
+            untilS: S_PATTERNS[trace.pattern] === 'opening',
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),
