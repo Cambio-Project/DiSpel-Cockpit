@@ -18,6 +18,8 @@
  * so its window from the opening is drawn as a dashed outline labelled "Conservative".
  * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their traces give the
  * bound k in `<id>_count.txt` instead of a time bound, and the window spans each whole scope instance.
+ * Recurrence bounds how long P may be missing anywhere in the scope (see PERIODIC_PATTERNS), so its window also spans each
+ * whole scope instance, and the chart title gives the longest gap allowed instead of the time bound.
  * Response, Precedence and Until relate P to a second event S (see S_PATTERNS): their traces have the additional
  * column `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
  * after each P for Response, before each P for Precedence and after the opening of the scope instance for Until.
@@ -63,6 +65,10 @@ const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 // timestep at which P holds (see COUNTS_TIMESTEPS).
 const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
 const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
+// Patterns whose time bound [0, c] applies at every timestep of the scope instead of once after its opening. Recurrence is
+// mapped to ☐(◇[0,c] P), so P may be missing for at most c timesteps in a row (the bound is inclusive: for c = 2, P may hold
+// at every third timestep). Their window spans the whole scope instance.
+const PERIODIC_PATTERNS = new Set(['recurrence'])
 // Patterns that relate P to a second event S, with what the time bound for S is measured from. For Response, Response
 // Invariance and Precedence that is every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Response
 // Invariance to ☐(P → ☐[lo,hi] S), Precedence to ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo]. Until
@@ -245,8 +251,11 @@ function parseTimeBounds(file: string): [number, number] {
     return [lo, hi]
 }
 
-/** The time bounds of CHAIN_PATTERNS. Their mappings have no lower bound, so one in a trace would show a wrong window. */
-function parseChainTimeBounds(file: string, lower: 0 | 1): [number, number] {
+/**
+ * The time bounds of CHAIN_PATTERNS and PERIODIC_PATTERNS. Their mappings have no lower bound, so one in a trace would show
+ * a wrong window.
+ */
+function parseUpperTimeBounds(file: string, lower: 0 | 1): [number, number] {
     const bounds = parseTimeBounds(file)
     if (bounds[0] !== lower) throw new TraceError(file, `lower bound must be ${lower}, because this pattern only has upper bounds`)
     return bounds
@@ -322,6 +331,7 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
     const file = (suffix: string) => join(dir, `${id}${suffix}`)
     const counted = COUNT_PATTERNS.has(pattern)
     const chained = CHAIN_PATTERNS.has(pattern)
+    const onlyUpper = chained || PERIODIC_PATTERNS.has(pattern)
     return {
         id,
         index: Number(index),
@@ -329,8 +339,8 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         pattern,
         scope,
         ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...patternEventColumns(pattern)]),
-        timeBounds: counted ? null : chained ? parseChainTimeBounds(file('_timebounds.txt'), 0) : parseTimeBounds(file('_timebounds.txt')),
-        chainTimeBounds: chained ? parseChainTimeBounds(file('_chain_timebounds.txt'), 1) : null,
+        timeBounds: counted ? null : onlyUpper ? parseUpperTimeBounds(file('_timebounds.txt'), 0) : parseTimeBounds(file('_timebounds.txt')),
+        chainTimeBounds: chained ? parseUpperTimeBounds(file('_chain_timebounds.txt'), 1) : null,
         count: counted ? parseCount(file('_count.txt')) : null,
         threshold: parseThreshold(file('_threshold.txt')),
         verdicts: parseVerdicts(file('_verdicts.txt')),
@@ -348,9 +358,9 @@ interface ScopeInstance {
 function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[] {
     // A later Q inside an open scope adds nothing for these patterns, so its instance is merged into the open one:
     // COUNT_PATTERNS count from the first Q to the end of the scope (After Q: ☐¬Q ∨ (¬Q U (Q ∧ …))) and don't restart
-    // the count, and Response, Response Invariance and Precedence measure their time bound from P, so each P has the same
-    // window in both instances
-    const mergesLaterQ = COUNT_PATTERNS.has(pattern) || measuredFromEachP(pattern)
+    // the count, PERIODIC_PATTERNS already constrain every timestep from the first Q on, and Response, Response Invariance
+    // and Precedence measure their time bound from P, so each P has the same window in both instances
+    const mergesLaterQ = COUNT_PATTERNS.has(pattern) || PERIODIC_PATTERNS.has(pattern) || measuredFromEachP(pattern)
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
@@ -408,7 +418,8 @@ function pTimesteps(trace: Trace, {open, close}: ScopeInstance): number[] {
  * The [start, end] of the time-bound window measured from origin, in a scope instance closed at close. The bounds
  * are inclusive, so a window extends half a timestep beyond each of them, like the scope event bands. A window
  * ends where the band of the R closing its instance begins, and at the end of the trace. Null if it would be empty.
- * COUNT_PATTERNS have no time bound, so their window spans the whole scope instance.
+ * Without time bounds, the window spans the whole scope instance: COUNT_PATTERNS have none, and for PERIODIC_PATTERNS
+ * boundWindows leaves them out.
  */
 function boundWindow({timeBounds}: Pick<Trace, 'timeBounds'>, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
     const [lo, hi] = timeBounds ?? [0, Infinity]
@@ -430,10 +441,11 @@ function precedingWindow({timeBounds}: Trace, p: number, open: number, lastTimes
 
 /** The time-bound windows of all scope instances (see boundOrigins, boundWindow and precedingWindow). */
 function boundWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    const bounds = PERIODIC_PATTERNS.has(trace.pattern) ? {timeBounds: null} : trace
     return scopeInstances(trace).flatMap(instance => boundOrigins(trace, instance).flatMap(origin => {
         const window = S_PATTERNS[trace.pattern] === 'beforeP'
             ? precedingWindow(trace, origin, instance.open, lastTimestep)
-            : boundWindow(trace, origin, instance.close, lastTimestep)
+            : boundWindow(bounds, origin, instance.close, lastTimestep)
         return window ? [window] : []
     }))
 }
@@ -526,6 +538,16 @@ function chainWindows(trace: Trace, lastTimestep: number): { window: [number, nu
     })
 }
 
+/**
+ * For PERIODIC_PATTERNS, whether the trace ends during a gap: a scope instance is still open and P doesn't hold at the last
+ * timestep. Basic always fails then, whereas Liberal accepts the end of the trace in place of P (◇[0,c](P ∨ $END)).
+ */
+function endsInGap(trace: Trace): boolean {
+    return PERIODIC_PATTERNS.has(trace.pattern)
+        && !pHolds(trace, trace.points[trace.points.length - 1])
+        && scopeInstances(trace).some(({close}) => close === undefined)
+}
+
 /** The occurrences of an event as [first, last] blocks: an S that lasts several timesteps is one block. */
 function eventBlocks({pattern, events}: Trace, event: TraceEvent): [number, number][] {
     if (event !== 'S' || !CONTINUAL_S_PATTERNS.has(pattern)) return events[event].map(t => [t, t])
@@ -558,7 +580,7 @@ function renderSvg(trace: Trace): string {
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
     const chained = chainWindows(trace, lastTimestep)
     const t1Windows = chained.flatMap(({window}) => window ? [window] : [])
-    const boundsTitle = timeBounds
+    const boundsTitle = timeBounds && PERIODIC_PATTERNS.has(trace.pattern) ? `gap ≤ ${timeBounds[1]}` : timeBounds
         ? [timeBounds, ...(chainTimeBounds ? [chainTimeBounds] : [])].map(([lo, hi]) => `[${lo}, ${hi}]`).join(', ')
         : `≤ ${count}`
     // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
@@ -685,6 +707,10 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             lateP: basicPastCloseWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
             // The page then explains the dashed outline of a T1 window that R cuts
             lateT1: chainWindows(trace, trace.points[trace.points.length - 1][0]).some(({basic}) => basic),
+            // The page then says how long a gap without P may be instead of giving a time bound
+            periodic: PERIODIC_PATTERNS.has(trace.pattern),
+            // The page then explains why Basic fails and when Liberal doesn't
+            endsInGap: endsInGap(trace),
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),

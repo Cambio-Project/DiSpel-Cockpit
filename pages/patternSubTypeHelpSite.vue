@@ -90,6 +90,11 @@ function boundOrigin(trace, scope) {
                 <template v-if="trace.count != null">
                   At most {{ trace.count }} times in the scope.<template v-if="trace.countsTimesteps"> Every timestep at which P holds counts.</template><template v-else> A block of consecutive timesteps at which P holds counts once.</template>
                 </template>
+                <!-- Recurrence: the bound applies at every timestep of the scope, not once after its opening -->
+                <template v-else-if="trace.periodic">
+                  At most {{ trace.timeBounds[1] }} timesteps in a row may be without P ("every {{ trace.timeBounds[1] }}" in
+                  the PSP Wizard).
+                </template>
                 <!-- Response Chain 1N: S and the chained event T1 have their own time bounds -->
                 <template v-else-if="trace.chainTimeBounds">
                   Time bounds: S in [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}, T1 in
@@ -98,6 +103,11 @@ function boundOrigin(trace, scope) {
                 <template v-else>
                   Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}.
                 </template>
+              </p>
+              <!-- Recurrence only: the end of the trace is the only place where Basic and Liberal differ -->
+              <p v-if="trace.endsInGap" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                The trace ends while P doesn't hold. Basic always fails then. Liberal accepts the end of the trace in place
+                of P, as long as the gap is at most {{ trace.timeBounds[1] }} timesteps long.
               </p>
               <!-- Until only: the window just shows where S must occur, not where P must hold -->
               <p v-if="trace.untilS" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
