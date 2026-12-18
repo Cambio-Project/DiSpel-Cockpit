@@ -26,6 +26,9 @@
  * is therefore a state, given in the column `rate_limiting_active` instead of `instance_started`, and consecutive
  * timesteps at which it holds are drawn as one band. If P comes so close to R that the window would only open after R,
  * Basic still checks S there, outside the scope, so that window is drawn as a dashed outline labelled "Basic".
+ * Response Chain 1N continues Response with a chained event T1 (see CHAIN_PATTERNS), given in the column `instance_ready`.
+ * Its own time bound is given in `<id>_chain_timebounds.txt`, and its window is drawn after every S inside a window of S.
+ * Basic lets T1 occur after R, so where R cuts that window, Basic's whole window is drawn as a dashed outline.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -68,23 +71,35 @@ const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
 const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening'> = {
     response: 'afterP',
     responseinvariance: 'afterP',
+    responsechain1n: 'afterP',
     precedence: 'beforeP',
     until: 'opening',
 }
 // The S_PATTERNS whose S must hold at every timestep of the window instead of occurring once in it. Their S is a state
 // that lasts several timesteps, so it has its own CSV column (see sColumn).
 const CONTINUAL_S_PATTERNS = new Set(['responseinvariance'])
+// The S_PATTERNS in which S must be followed by a chained event T1 with its own time bound. Response Chain 1N is mapped to
+// ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). Because of the ○, T1 must occur in [S+1, S+t+1], which a trace gives as "1, t+1" in
+// <id>_chain_timebounds.txt. The pattern catalog defines only upper bounds for it, so both lower bounds are fixed.
+const CHAIN_PATTERNS = new Set(['responsechain1n'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
-// CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS (see sColumn)
-const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R', instance_started: 'S', rate_limiting_active: 'S'} as const
+// CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS (see sColumn), T1 the
+// chained event of CHAIN_PATTERNS
+const EVENT_COLUMNS = {
+    deployment_started: 'Q',
+    deployment_ended: 'R',
+    instance_started: 'S',
+    rate_limiting_active: 'S',
+    instance_ready: 'T1',
+} as const
 type EventColumn = keyof typeof EVENT_COLUMNS
 type TraceEvent = typeof EVENT_COLUMNS[EventColumn]
 // Event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
 // on their edge is visibly inside. An event occurrence is thus drawn as a band one timestep wide, centred on it.
 const HALF_TIMESTEP = 0.5
-// The event columns a trace of each scope must have, no more and no fewer (plus sColumn for S_PATTERNS)
+// The event columns a trace of each scope must have, no more and no fewer (plus patternEventColumns)
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
     beforer: ['deployment_ended'],
@@ -96,6 +111,14 @@ const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
 /** The column that gives S, for S_PATTERNS only. */
 function sColumn(pattern: string): EventColumn {
     return CONTINUAL_S_PATTERNS.has(pattern) ? 'rate_limiting_active' : 'instance_started'
+}
+
+/** The event columns a trace of a pattern must have in every scope. */
+function patternEventColumns(pattern: string): EventColumn[] {
+    return [
+        ...(pattern in S_PATTERNS ? [sColumn(pattern)] : []),
+        ...(CHAIN_PATTERNS.has(pattern) ? ['instance_ready' as const] : []),
+    ]
 }
 
 type Operator = '>' | '>=' | '<' | '<=' | '=='
@@ -116,10 +139,12 @@ interface Trace {
     scope: string
     metric: string
     points: [number, number][]
-    /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS. */
+    /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS, T1 in CHAIN_PATTERNS. */
     events: Record<TraceEvent, number[]>
     /** Null for COUNT_PATTERNS, which have count instead. */
     timeBounds: [number, number] | null
+    /** The time bound of T1, measured from S, for CHAIN_PATTERNS only. */
+    chainTimeBounds: [number, number] | null
     /** How often P may hold in a scope instance, for COUNT_PATTERNS only. */
     count: number | null
     threshold: { op: Operator, value: number }
@@ -137,10 +162,13 @@ const COLORS = {
     axis: '#111827',
     guide: '#6b7280',
     window: 'rgba(59, 130, 246, 0.08)',
+    chainWindow: 'rgba(219, 39, 119, 0.07)',
+    chainGuide: '#db2777',
     event: {
         Q: {band: 'rgba(22, 163, 74, 0.22)', label: '#15803d'},
         R: {band: 'rgba(147, 51, 234, 0.22)', label: '#7e22ce'},
         S: {band: 'rgba(217, 119, 6, 0.22)', label: '#b45309'},
+        T1: {band: 'rgba(219, 39, 119, 0.22)', label: '#be185d'},
     } satisfies Record<TraceEvent, { band: string, label: string }>,
 }
 
@@ -183,7 +211,7 @@ function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metri
     if (rows.length === 0) throw new TraceError(file, 'contains no data rows')
 
     const points: [number, number][] = []
-    const events: Trace['events'] = {Q: [], R: [], S: []}
+    const events: Trace['events'] = {Q: [], R: [], S: [], T1: []}
     rows.forEach((row, i) => {
         const cells = row.split(',').map(c => c.trim())
         if (cells.length !== columns.length) throw new TraceError(file, `row ${i + 2} must have exactly ${columns.length} columns`)
@@ -215,6 +243,13 @@ function parseTimeBounds(file: string): [number, number] {
     const hi = parseNumber(parts[1], file, 'upper bound')
     if (lo > hi) throw new TraceError(file, `lower bound ${lo} is greater than upper bound ${hi}`)
     return [lo, hi]
+}
+
+/** The time bounds of CHAIN_PATTERNS. Their mappings have no lower bound, so one in a trace would show a wrong window. */
+function parseChainTimeBounds(file: string, lower: 0 | 1): [number, number] {
+    const bounds = parseTimeBounds(file)
+    if (bounds[0] !== lower) throw new TraceError(file, `lower bound must be ${lower}, because this pattern only has upper bounds`)
+    return bounds
 }
 
 function parseCount(file: string): number {
@@ -286,14 +321,16 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
     }
     const file = (suffix: string) => join(dir, `${id}${suffix}`)
     const counted = COUNT_PATTERNS.has(pattern)
+    const chained = CHAIN_PATTERNS.has(pattern)
     return {
         id,
         index: Number(index),
         title: parseTitle(file('_title.txt')),
         pattern,
         scope,
-        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...(pattern in S_PATTERNS ? [sColumn(pattern)] : [])]),
-        timeBounds: counted ? null : parseTimeBounds(file('_timebounds.txt')),
+        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...patternEventColumns(pattern)]),
+        timeBounds: counted ? null : chained ? parseChainTimeBounds(file('_timebounds.txt'), 0) : parseTimeBounds(file('_timebounds.txt')),
+        chainTimeBounds: chained ? parseChainTimeBounds(file('_chain_timebounds.txt'), 1) : null,
         count: counted ? parseCount(file('_count.txt')) : null,
         threshold: parseThreshold(file('_threshold.txt')),
         verdicts: parseVerdicts(file('_verdicts.txt')),
@@ -373,7 +410,7 @@ function pTimesteps(trace: Trace, {open, close}: ScopeInstance): number[] {
  * ends where the band of the R closing its instance begins, and at the end of the trace. Null if it would be empty.
  * COUNT_PATTERNS have no time bound, so their window spans the whole scope instance.
  */
-function boundWindow({timeBounds}: Trace, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
+function boundWindow({timeBounds}: Pick<Trace, 'timeBounds'>, origin: number, close: number | undefined, lastTimestep: number): [number, number] | null {
     const [lo, hi] = timeBounds ?? [0, Infinity]
     if (close !== undefined && origin + lo >= close) return null
     const start = Math.max(0, origin + lo - HALF_TIMESTEP)
@@ -465,6 +502,30 @@ function basicPastCloseWindows(trace: Trace, lastTimestep: number): [number, num
     })
 }
 
+/**
+ * For CHAIN_PATTERNS, the windows in which T1 must occur: one after every S that lies in the window of a P, cut at the R
+ * that closes the scope instance. S's own window ends before that R, so an S at or after it opens none. In the scopes
+ * closed by R, Basic is mapped to `¬R U[0,hi] (S ∧ ¬R ∧ ○◇[0,t] T1)`, which keeps R away only up to S, so T1 may also occur
+ * after R. Where R cuts a window, basic is therefore Basic's whole window, otherwise it is undefined.
+ */
+function chainWindows(trace: Trace, lastTimestep: number): { window: [number, number] | null, basic?: [number, number] }[] {
+    if (!trace.chainTimeBounds || !trace.timeBounds) return []
+    const [lo, hi] = trace.timeBounds
+    const chain = {timeBounds: trace.chainTimeBounds}
+    return scopeInstances(trace).flatMap(instance => {
+        const {close} = instance
+        const ps = pTimesteps(trace, instance)
+        return trace.events.S
+            .filter(s => (close === undefined || s < close) && ps.some(p => s >= p + lo && s <= p + hi))
+            .map(s => ({
+                window: boundWindow(chain, s, close, lastTimestep),
+                basic: close !== undefined && s + chain.timeBounds[1] >= close
+                    ? boundWindow(chain, s, undefined, lastTimestep) ?? undefined
+                    : undefined,
+            }))
+    })
+}
+
 /** The occurrences of an event as [first, last] blocks: an S that lasts several timesteps is one block. */
 function eventBlocks({pattern, events}: Trace, event: TraceEvent): [number, number][] {
     if (event !== 'S' || !CONTINUAL_S_PATTERNS.has(pattern)) return events[event].map(t => [t, t])
@@ -477,19 +538,34 @@ function eventBlocks({pattern, events}: Trace, event: TraceEvent): [number, numb
     return blocks
 }
 
+/**
+ * The line an event's label is drawn on, counted from the top: events that share a timestep are labelled below each
+ * other, S below Q and R, and T1 below all of them.
+ */
+function labelLine({events}: Trace, event: TraceEvent, [first, last]: [number, number]): number {
+    const shares = (timesteps: number[]) => timesteps.some(t => t >= first && t <= last)
+    const belowScopeEvents = (event === 'S' || event === 'T1') && shares([...events.Q, ...events.R]) ? 1 : 0
+    return belowScopeEvents + (event === 'T1' && shares(events.S) ? 1 : 0)
+}
+
 function renderSvg(trace: Trace): string {
-    const {points, timeBounds, count, threshold} = trace
+    const {points, timeBounds, chainTimeBounds, count, threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
     // A tick every 5 timesteps, or every timestep if that would leave a trace with only the tick at 0
     const xInterval = lastTimestep < 5 ? 1 : 5
     const windows = boundWindows(trace, lastTimestep)
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
-    const scopeEvents = [...trace.events.Q, ...trace.events.R]
+    const chained = chainWindows(trace, lastTimestep)
+    const t1Windows = chained.flatMap(({window}) => window ? [window] : [])
+    const boundsTitle = timeBounds
+        ? [timeBounds, ...(chainTimeBounds ? [chainTimeBounds] : [])].map(([lo, hi]) => `[${lo}, ${hi}]`).join(', ')
+        : `≤ ${count}`
     // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
     const subTypeWindows: { subType: SubType, window: [number, number] }[] = [
         ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
         ...basicPastCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
+        ...chained.flatMap(({basic}) => basic ? [{subType: 'Basic' as const, window: basic}] : []),
         ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
     ]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
@@ -501,8 +577,10 @@ function renderSvg(trace: Trace): string {
         animation: false,
         textStyle: {fontFamily: 'ui-sans-serif, system-ui, sans-serif'},
         title: {
-            text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · ${timeBounds ? `[${timeBounds[0]}, ${timeBounds[1]}]` : `≤ ${count}`}`,
+            text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · ${boundsTitle}`,
             left: 'center',
+            // With two time bounds the title is so wide that it would touch the topmost label of the y-axis
+            ...(chainTimeBounds ? {top: 0} : {}),
             textStyle: {fontSize: 12, fontWeight: 600, color: COLORS.axis},
         },
         grid: {left: 48, right: 36, top: 34, bottom: 34},
@@ -537,6 +615,7 @@ function renderSvg(trace: Trace): string {
                         {xAxis: start, label: {show: false}},
                         {xAxis: end, label: {show: false}},
                     ]),
+                    ...t1Windows.flat().map(xAxis => ({xAxis, label: {show: false}, lineStyle: {...dashed, color: COLORS.chainGuide}})),
                     {yAxis: threshold.value, label: {formatter: `${threshold.op} ${threshold.value}`, color: COLORS.guide}},
                 ],
             },
@@ -544,6 +623,7 @@ function renderSvg(trace: Trace): string {
                 silent: true,
                 data: [
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
+                    ...t1Windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.chainWindow}}, {xAxis: end}]),
                     ...subTypeWindows.map(({subType, window: [start, end]}) => [{
                         xAxis: start,
                         itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
@@ -561,8 +641,8 @@ function renderSvg(trace: Trace): string {
                         itemStyle: {color: COLORS.event[event].band},
                         label: {
                             show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label,
-                            // An S that shares a timestep with Q or R is labelled one line below them
-                            ...(event === 'S' && scopeEvents.some(t => t >= first && t <= last) ? {distance: 19} : {}),
+                            // 5 is ECharts' default, and a line is 14 high
+                            distance: 5 + 14 * labelLine(trace, event, [first, last]),
                         },
                     }, {xAxis: Math.min(lastTimestep, last + HALF_TIMESTEP)}])),
                 ],
@@ -590,8 +670,9 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             title: trace.title,
             svg: renderSvg(trace),
             metric: trace.metric,
-            events: {Q: eventBlocks(trace, 'Q'), R: eventBlocks(trace, 'R'), S: eventBlocks(trace, 'S')},
+            events: {Q: eventBlocks(trace, 'Q'), R: eventBlocks(trace, 'R'), S: eventBlocks(trace, 'S'), T1: eventBlocks(trace, 'T1')},
             timeBounds: trace.timeBounds,
+            chainTimeBounds: trace.chainTimeBounds,
             boundFrom: boundFrom(trace),
             // The page then explains the dashed outline of a P that comes too early for its whole window
             earlyP: S_PATTERNS[trace.pattern] === 'beforeP'
@@ -602,6 +683,8 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             continualS: CONTINUAL_S_PATTERNS.has(trace.pattern),
             // The page then explains the dashed outline of a P that comes too late for its window to open before R
             lateP: basicPastCloseWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
+            // The page then explains the dashed outline of a T1 window that R cuts
+            lateT1: chainWindows(trace, trace.points[trace.points.length - 1][0]).some(({basic}) => basic),
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),

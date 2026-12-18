@@ -35,6 +35,7 @@ const traceEvents = [
   {key: 'Q', label: 'deployment started', swatch: 'bg-green-600/40'},
   {key: 'R', label: 'deployment ended', swatch: 'bg-purple-600/40'},
   {key: 'S', label: 'instance started', swatch: 'bg-amber-600/40'},
+  {key: 'T1', label: 'instance ready', swatch: 'bg-pink-600/40'},
 ];
 
 // Where S must hold throughout the window, it is a state instead of an event (see sColumn in modules/pspTraceVisualizations.ts)
@@ -89,6 +90,11 @@ function boundOrigin(trace, scope) {
                 <template v-if="trace.count != null">
                   At most {{ trace.count }} times in the scope.<template v-if="trace.countsTimesteps"> Every timestep at which P holds counts.</template><template v-else> A block of consecutive timesteps at which P holds counts once.</template>
                 </template>
+                <!-- Response Chain 1N: S and the chained event T1 have their own time bounds -->
+                <template v-else-if="trace.chainTimeBounds">
+                  Time bounds: S in [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}, T1 in
+                  [{{ trace.chainTimeBounds[0] }}, {{ trace.chainTimeBounds[1] }}] after S.
+                </template>
                 <template v-else>
                   Time bound: [{{ trace.timeBounds[0] }}, {{ trace.timeBounds[1] }}]{{ boundOrigin(trace, scope) }}.
                 </template>
@@ -97,6 +103,18 @@ function boundOrigin(trace, scope) {
               <p v-if="trace.untilS" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 P must hold at every timestep from the opening of the scope up to the one before S, also before the
                 window. S must occur inside the window.<template v-if="trace.events.R.length"> If R ends the scope inside the window, S is no longer needed.</template>
+              </p>
+              <!-- Response Chain 1N only: the mapping measures T1's bound from the timestep after S (○◇[0,t] T1) -->
+              <p v-if="trace.chainTimeBounds" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                T1 must come after S. Its bound counts from the timestep after S, so "within
+                {{ trace.chainTimeBounds[1] - 1 }}" in the PSP Wizard allows T1 up to {{ trace.chainTimeBounds[1] }} timesteps
+                after S.
+              </p>
+              <!-- Response Chain 1N only: Basic's mapping doesn't require T1 to come before R -->
+              <p v-if="trace.lateT1" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>
+                Basic only: only S must come before R, so T1 may still follow after R. Liberal and Conservative require the
+                whole chain before R.
               </p>
               <!-- Response Invariance only: unlike for Response, one S inside the window is not enough -->
               <p v-if="trace.continualS" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
