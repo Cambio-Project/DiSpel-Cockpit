@@ -22,6 +22,10 @@
  * column `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
  * after each P for Response, before each P for Precedence and after the opening of the scope instance for Until.
  * For Until, P must also hold from the opening up to S. The chart doesn't show that, the page explains it instead.
+ * Response Invariance has the same windows as Response, but S must hold throughout them (see CONTINUAL_S_PATTERNS). Its S
+ * is therefore a state, given in the column `rate_limiting_active` instead of `instance_started`, and consecutive
+ * timesteps at which it holds are drawn as one band. If P comes so close to R that the window would only open after R,
+ * Basic still checks S there, outside the scope, so that window is drawn as a dashed outline labelled "Basic".
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -56,26 +60,31 @@ const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 // timestep at which P holds (see COUNTS_TIMESTEPS).
 const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
 const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
-// Patterns that relate P to a second event S, with what the time bound for S is measured from. For Response and
-// Precedence that is every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Precedence to
-// ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo]. Until is mapped to P U[lo,hi] S, so its time bound
-// is measured from the opening of the scope, like for the patterns without an S.
+// Patterns that relate P to a second event S, with what the time bound for S is measured from. For Response, Response
+// Invariance and Precedence that is every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Response
+// Invariance to ☐(P → ☐[lo,hi] S), Precedence to ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo]. Until
+// is mapped to P U[lo,hi] S, so its time bound is measured from the opening of the scope, like for the patterns without
+// an S.
 const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening'> = {
     response: 'afterP',
+    responseinvariance: 'afterP',
     precedence: 'beforeP',
     until: 'opening',
 }
+// The S_PATTERNS whose S must hold at every timestep of the window instead of occurring once in it. Their S is a state
+// that lasts several timesteps, so it has its own CSV column (see sColumn).
+const CONTINUAL_S_PATTERNS = new Set(['responseinvariance'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
-// CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS
-const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R', instance_started: 'S'} as const
+// CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS (see sColumn)
+const EVENT_COLUMNS = {deployment_started: 'Q', deployment_ended: 'R', instance_started: 'S', rate_limiting_active: 'S'} as const
 type EventColumn = keyof typeof EVENT_COLUMNS
 type TraceEvent = typeof EVENT_COLUMNS[EventColumn]
 // Event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
 // on their edge is visibly inside. An event occurrence is thus drawn as a band one timestep wide, centred on it.
 const HALF_TIMESTEP = 0.5
-// The event columns a trace of each scope must have, no more and no fewer (plus S_COLUMN for S_PATTERNS)
+// The event columns a trace of each scope must have, no more and no fewer (plus sColumn for S_PATTERNS)
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
     beforer: ['deployment_ended'],
@@ -83,7 +92,11 @@ const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     betweenqandr: ['deployment_started', 'deployment_ended'],
     afterquntilr: ['deployment_started', 'deployment_ended'],
 }
-const S_COLUMN: EventColumn = 'instance_started'
+
+/** The column that gives S, for S_PATTERNS only. */
+function sColumn(pattern: string): EventColumn {
+    return CONTINUAL_S_PATTERNS.has(pattern) ? 'rate_limiting_active' : 'instance_started'
+}
 
 type Operator = '>' | '>=' | '<' | '<=' | '=='
 const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
@@ -103,7 +116,7 @@ interface Trace {
     scope: string
     metric: string
     points: [number, number][]
-    /** Timesteps at which each event occurs. S only occurs in S_PATTERNS. */
+    /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS. */
     events: Record<TraceEvent, number[]>
     /** Null for COUNT_PATTERNS, which have count instead. */
     timeBounds: [number, number] | null
@@ -279,7 +292,7 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         title: parseTitle(file('_title.txt')),
         pattern,
         scope,
-        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...(pattern in S_PATTERNS ? [S_COLUMN] : [])]),
+        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...(pattern in S_PATTERNS ? [sColumn(pattern)] : [])]),
         timeBounds: counted ? null : parseTimeBounds(file('_timebounds.txt')),
         count: counted ? parseCount(file('_count.txt')) : null,
         threshold: parseThreshold(file('_threshold.txt')),
@@ -298,8 +311,8 @@ interface ScopeInstance {
 function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[] {
     // A later Q inside an open scope adds nothing for these patterns, so its instance is merged into the open one:
     // COUNT_PATTERNS count from the first Q to the end of the scope (After Q: ☐¬Q ∨ (¬Q U (Q ∧ …))) and don't restart
-    // the count, and Response and Precedence measure their time bound from P, so each P has the same window in both
-    // instances
+    // the count, and Response, Response Invariance and Precedence measure their time bound from P, so each P has the same
+    // window in both instances
     const mergesLaterQ = COUNT_PATTERNS.has(pattern) || measuredFromEachP(pattern)
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
@@ -323,9 +336,9 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
 }
 
 /**
- * The timesteps a scope instance's time bounds are measured from: its opening, for Response and Precedence every
- * timestep inside it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P becomes
- * satisfied. For the latter, a P that already holds when the instance opens doesn't count, because Basic doesn't
+ * The timesteps a scope instance's time bounds are measured from: its opening, for Response, Response Invariance and
+ * Precedence every timestep inside it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P
+ * becomes satisfied. For the latter, a P that already holds when the instance opens doesn't count, because Basic doesn't
  * constrain it (the disjunct P holds there).
  */
 function boundOrigins(trace: Trace, instance: ScopeInstance): number[] {
@@ -338,7 +351,7 @@ function boundOrigins(trace: Trace, instance: ScopeInstance): number[] {
         .map(([t]) => t)
 }
 
-/** Whether the time bound is measured from every timestep at which P holds (Response and Precedence). */
+/** Whether the time bound is measured from every timestep at which P holds (Response, Response Invariance and Precedence). */
 function measuredFromEachP(pattern: string): boolean {
     return S_PATTERNS[pattern] === 'afterP' || S_PATTERNS[pattern] === 'beforeP'
 }
@@ -429,6 +442,41 @@ function basicBeforeWindow({pattern, scope, timeBounds, events: {R}}: Trace, las
     return start > end ? null : [start, end]
 }
 
+/**
+ * For CONTINUAL_S_PATTERNS in the scopes closed by R, Basic is mapped to `(P → ☐[lo,hi](S ∧ ¬R)) U R`, which doesn't
+ * require R to stay away until the window opens. So if P comes less than lo timesteps before R, Basic checks S in the
+ * whole window after R, although it lies outside the scope. Liberal and Conservative always fail for such a P, because
+ * they add `☐[0,lo]¬R`. Returns Basic's windows, which boundWindows leaves out. None if Basic ignores the scope, i.e.
+ * if R comes before the lower bound of the scope itself.
+ */
+function basicPastCloseWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    if (!CONTINUAL_S_PATTERNS.has(trace.pattern)) return []
+    const [lo, hi] = trace.timeBounds!
+    return scopeInstances(trace).flatMap(instance => {
+        const {open, close} = instance
+        if (close === undefined) return []
+        // Before R is guarded by ◇[lo,∞]R, so a later R is enough. The scopes opened by Q are guarded by ☐[0,lo]¬R at Q
+        const ignored = trace.scope === 'beforer' ? !trace.events.R.some(r => r >= lo) : close <= open + lo
+        if (ignored) return []
+        return pTimesteps(trace, instance).filter(p => p + lo > close).flatMap(p => {
+            const window = boundWindow(trace, p, undefined, lastTimestep)
+            return window ? [window] : []
+        })
+    })
+}
+
+/** The occurrences of an event as [first, last] blocks: an S that lasts several timesteps is one block. */
+function eventBlocks({pattern, events}: Trace, event: TraceEvent): [number, number][] {
+    if (event !== 'S' || !CONTINUAL_S_PATTERNS.has(pattern)) return events[event].map(t => [t, t])
+    const blocks: [number, number][] = []
+    for (const t of events[event]) {
+        const last = blocks[blocks.length - 1]
+        if (last && t === last[1] + 1) last[1] = t
+        else blocks.push([t, t])
+    }
+    return blocks
+}
+
 function renderSvg(trace: Trace): string {
     const {points, timeBounds, count, threshold} = trace
     const holds = OPERATORS[threshold.op]
@@ -437,9 +485,11 @@ function renderSvg(trace: Trace): string {
     const xInterval = lastTimestep < 5 ? 1 : 5
     const windows = boundWindows(trace, lastTimestep)
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
+    const scopeEvents = [...trace.events.Q, ...trace.events.R]
     // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
     const subTypeWindows: { subType: SubType, window: [number, number] }[] = [
         ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
+        ...basicPastCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
         ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
     ]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
@@ -504,16 +554,17 @@ function renderSvg(trace: Trace): string {
                             formatter: subType, color: COLORS.guide,
                         },
                     }, {xAxis: end}]),
-                    // One band per event occurrence, one timestep wide and centred on it
-                    ...(Object.keys(trace.events) as TraceEvent[]).flatMap(event => trace.events[event].map(t => [{
-                        xAxis: Math.max(0, t - HALF_TIMESTEP),
+                    // One band per event occurrence, one timestep wide and centred on it (an S that lasts several
+                    // timesteps is a single, wider band)
+                    ...(Object.keys(trace.events) as TraceEvent[]).flatMap(event => eventBlocks(trace, event).map(([first, last]) => [{
+                        xAxis: Math.max(0, first - HALF_TIMESTEP),
                         itemStyle: {color: COLORS.event[event].band},
                         label: {
                             show: true, position: 'insideTop', formatter: event, fontWeight: 600, color: COLORS.event[event].label,
-                            // An S that shares its timestep with Q or R is labelled one line below them
-                            ...(event === 'S' && [...trace.events.Q, ...trace.events.R].includes(t) ? {distance: 19} : {}),
+                            // An S that shares a timestep with Q or R is labelled one line below them
+                            ...(event === 'S' && scopeEvents.some(t => t >= first && t <= last) ? {distance: 19} : {}),
                         },
-                    }, {xAxis: Math.min(lastTimestep, t + HALF_TIMESTEP)}])),
+                    }, {xAxis: Math.min(lastTimestep, last + HALF_TIMESTEP)}])),
                 ],
             },
         }],
@@ -539,7 +590,7 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             title: trace.title,
             svg: renderSvg(trace),
             metric: trace.metric,
-            events: trace.events,
+            events: {Q: eventBlocks(trace, 'Q'), R: eventBlocks(trace, 'R'), S: eventBlocks(trace, 'S')},
             timeBounds: trace.timeBounds,
             boundFrom: boundFrom(trace),
             // The page then explains the dashed outline of a P that comes too early for its whole window
@@ -547,6 +598,10 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
                 && conservativeOpeningWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
             // The page then explains that P must hold from the opening up to S, which the chart doesn't show
             untilS: S_PATTERNS[trace.pattern] === 'opening',
+            // S is then a state with its own column, and the page says that it must hold throughout the window
+            continualS: CONTINUAL_S_PATTERNS.has(trace.pattern),
+            // The page then explains the dashed outline of a P that comes too late for its window to open before R
+            lateP: basicPastCloseWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
             count: trace.count,
             // The page then says that every timestep at which P holds counts, not every block
             countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),

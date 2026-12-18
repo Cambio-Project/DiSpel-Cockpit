@@ -37,6 +37,16 @@ const traceEvents = [
   {key: 'S', label: 'instance started', swatch: 'bg-amber-600/40'},
 ];
 
+// Where S must hold throughout the window, it is a state instead of an event (see sColumn in modules/pspTraceVisualizations.ts)
+function eventLabel(trace, event) {
+  return event.key === 'S' && trace.continualS ? 'rate limiting active' : event.label;
+}
+
+// The [first, last] blocks of an event, e.g. "2, 10" or, if it lasts several timesteps, "7–11"
+function eventTimesteps(trace, event) {
+  return trace.events[event.key].map(([first, last]) => first === last ? first : `${first}–${last}`).join(', ');
+}
+
 // What the time bound is measured from, appended to it. Only scopes opened by Q measure it from Q.
 function boundOrigin(trace, scope) {
   switch (trace.boundFrom) {
@@ -88,6 +98,17 @@ function boundOrigin(trace, scope) {
                 P must hold at every timestep from the opening of the scope up to the one before S, also before the
                 window. S must occur inside the window.<template v-if="trace.events.R.length"> If R ends the scope inside the window, S is no longer needed.</template>
               </p>
+              <!-- Response Invariance only: unlike for Response, one S inside the window is not enough -->
+              <p v-if="trace.continualS" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                S must hold at every timestep inside the window.
+              </p>
+              <!-- Response Invariance only: Basic's mapping doesn't require the window to open before R -->
+              <p v-if="trace.lateP" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>
+                Basic only: the window of this P opens after R, outside the scope. Basic still checks S there, because it
+                only requires that no R occurs inside the window. Liberal and Conservative fail, because they also require
+                that no R occurs between P and the window.
+              </p>
               <!-- Precedence only: Conservative's mapping has no lower bound here, so its outline reaches up to P -->
               <p v-if="trace.earlyP" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>
@@ -97,7 +118,7 @@ function boundOrigin(trace, scope) {
               <p v-for="event in traceEvents.filter(e => e.key in trace.events && trace.events[e.key].length)" :key="event.key"
                  class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span :class="['inline-block w-3 h-3 rounded-sm align-middle mr-1', event.swatch]"/>
-                {{ event.key }}: {{ event.label }} at t = {{ trace.events[event.key].join(', ') }}.
+                {{ event.key }}: {{ eventLabel(trace, event) }} at t = {{ eventTimesteps(trace, event) }}.
               </p>
               <div class="flex flex-wrap gap-4 mt-3">
                 <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-xs">
