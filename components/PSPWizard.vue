@@ -243,6 +243,15 @@ export default {
       deep: true,
       flush: 'sync'
     },
+    'pspSpecification.selectedOrder': {
+      handler() {
+        // A bound chosen for another pattern would otherwise survive the switch to one that doesn't support it
+        if (this.isInitialized && this.isResponseChain && ["Interval", "Lower"].includes(this.pspSpecification.selectedTimeBound)) {
+          this.pspSpecification.selectedTimeBound = null;
+        }
+      },
+      flush: 'sync'
+    },
     checkedProbability: {
       handler() {
         if (!this.isInitialized) {
@@ -560,10 +569,13 @@ export default {
       return constraintPredicates
     }
     ,
-    extendedTimeBoundOptions: function () {
-      let extendedTimeBoundOptions = [...this.timeBoundOptions]
-      extendedTimeBoundOptions.push("none")
-      return extendedTimeBoundOptions
+    isResponseChain: function () {
+      return ["ResponseChain1N", "ResponseChainN1", "RelaxedResponseChain1N", "RelaxedResponseChainN1"].includes(this.pspSpecification.selectedOrder)
+    }
+    ,
+    // The pattern catalog only defines "within t" for Response chains, and PSPWizard silently drops a lower bound
+    selectableTimeBoundOptions: function () {
+      return this.isResponseChain ? ["Upper"] : this.timeBoundOptions
     }
     ,
     displayPredicateLogics() {
@@ -2095,7 +2107,7 @@ export default {
                 <div class="selection-group">
                   <div
                       v-show="this.checkedTime && this.pspSpecification.selectedOrder !== 'Precedence' && this.pspSpecification.selectedOrder !== 'PrecedenceChain1N' && this.pspSpecification.selectedOrder !== 'PrecedenceChainN1' && this.pspSpecification.selectedOrder !== 'RelaxedPrecedenceChain1N' && this.pspSpecification.selectedOrder !== 'RelaxedPrecedenceChainN1'">
-                    <USelectMenu v-model="this.pspSpecification.selectedTimeBound" :options="timeBoundOptions"/>
+                    <USelectMenu v-model="this.pspSpecification.selectedTimeBound" :options="selectableTimeBoundOptions"/>
                     <br><br>
                     <div v-if="this?.pspSpecification.selectedTimeBound === 'Upper' ">
                       <UInput v-model="this.pspSpecification.upperLimit" :min="0" step="1" type="number"
@@ -2852,7 +2864,7 @@ export default {
               <div class="container-row center">
                 <div class="min-width">
                   <USelectMenu class="w-full" v-model="chainedEvent.time_bound.type"
-                               :options="extendedTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
+                               :options="upperTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
                 </div>
               </div>
 
@@ -2974,7 +2986,7 @@ export default {
               <div class="container-row center">
                 <div class="min-width">
                   <USelectMenu class="w-full" v-model="chainedEvent.time_bound.type"
-                               :options="extendedTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
+                               :options="upperTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
                 </div>
               </div>
 
@@ -3068,7 +3080,7 @@ export default {
               <div class="container-row center">
                 <div class="min-width">
                   <USelectMenu class="w-full" v-model="chainedEvent.time_bound.type"
-                               :options="extendedTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
+                               :options="upperTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
                 </div>
               </div>
               <div v-if="chainedEvent.time_bound.type === 'Upper' ">
@@ -3188,7 +3200,7 @@ export default {
               <div class="container-row center">
                 <div class="min-width">
                   <USelectMenu class="w-full" v-model="chainedEvent.time_bound.type"
-                               :options="extendedTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
+                               :options="upperTimeBoundOptions" option-attribute="" value-attribute=""></USelectMenu>
                 </div>
               </div>
               <div v-if="chainedEvent.time_bound.type === 'Upper' ">
