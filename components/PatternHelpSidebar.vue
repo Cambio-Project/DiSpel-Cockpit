@@ -1,5 +1,6 @@
 <script setup>
-// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue
+// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue.
+// The sidebar should fit a page area about 750px high without scrolling, so the texts are short.
 const props = defineProps({
   pattern: {
     type: String,
@@ -38,12 +39,12 @@ function range([lower, upper]) {
 </script>
 
 <template>
-  <aside class="text-left text-sm text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-900 rounded-lg shadow ring-1 ring-gray-200 dark:ring-gray-800 p-4">
+  <aside class="text-left text-sm text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-900 rounded-lg shadow ring-1 ring-gray-200 dark:ring-gray-800 px-4 py-3">
     <h2 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
       {{ patternName }}
     </h2>
 
-    <div v-if="shared" class="mt-4 flex flex-col gap-4">
+    <div v-if="shared" class="mt-2 flex flex-col gap-3">
       <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">Events</h3>
         <ul class="mt-1 flex flex-col gap-1">
@@ -77,9 +78,8 @@ function range([lower, upper]) {
           <template v-else-if="shared.chainTimeBounds">
             <p>S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
             <p>
-              T1 must occur {{ range(shared.chainTimeBounds) }} timesteps after S. Its bound counts from the timestep after
-              S, so "within {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard allows T1 up to
-              {{ shared.chainTimeBounds[1] }} timesteps after S.
+              T1 must occur {{ range(shared.chainTimeBounds) }} timesteps after S ("within
+              {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard, which counts from the timestep after S).
             </p>
           </template>
           <p v-else-if="shared.boundFrom === 'rise'">{{ range(shared.timeBounds) }} timesteps after P becomes satisfied.</p>
@@ -92,11 +92,11 @@ function range([lower, upper]) {
           <template v-else>
             <p>
               <template v-if="shared.untilS">S must occur </template>{{ range(shared.timeBounds) }} timesteps after the scope
-              opens, i.e. after Q, or after timestep 0 in scopes without Q.
+              opens (at Q or timestep 0).
             </p>
             <!-- Until: the window just shows where S must occur, not where P must hold -->
             <template v-if="shared.untilS">
-              <p>P must hold at every timestep from the opening of the scope up to the one before S, also before the window.</p>
+              <p>P must hold from the scope's opening up to the timestep before S.</p>
               <p>If R ends the scope inside the window, S is no longer needed.</p>
             </template>
           </template>
@@ -106,13 +106,15 @@ function range([lower, upper]) {
       <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">In the charts</h3>
         <ul class="mt-1 flex flex-col gap-1">
-          <li class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-right" class="w-3 h-3"/></span>
-            <span>Horizontal axis: timestep</span>
-          </li>
-          <li class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-up" class="w-3 h-3"/></span>
-            <span>Vertical axis: {{ metricName }}</span>
+          <li class="flex flex-wrap gap-x-4">
+            <span class="flex gap-2">
+              <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-right" class="w-3 h-3"/></span>
+              <span><span class="sr-only">Horizontal axis: </span>timestep</span>
+            </span>
+            <span class="flex gap-2">
+              <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-up" class="w-3 h-3"/></span>
+              <span><span class="sr-only">Vertical axis: </span>{{ metricName }}</span>
+            </span>
           </li>
           <li class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 border-t border-dashed border-gray-500"/></span>
@@ -135,14 +137,14 @@ function range([lower, upper]) {
 
       <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">Below the charts</h3>
-        <ul class="mt-1 flex flex-col gap-1">
+        <ul class="mt-1 flex gap-4">
           <li class="flex items-center gap-1">
             <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
-            The trace satisfies the sub-type
+            Satisfied
           </li>
           <li class="flex items-center gap-1">
             <UIcon name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
-            The trace violates the sub-type
+            Violated
           </li>
         </ul>
       </section>

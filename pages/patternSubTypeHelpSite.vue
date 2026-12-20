@@ -40,7 +40,7 @@ function subTypesOf(trace) {
     <!-- top-24 is where the sidebar starts (the line breaks in Navbar.vue plus p-6), so it keeps its distance to the fixed
          navbar while scrolling. 7.5rem is that plus the bottom padding, so the end of the page doesn't push it up. -->
     <PatternHelpSidebar :pattern="pattern" :shared="shared"
-                        class="lg:order-last lg:w-72 lg:shrink-0 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto"/>
+                        class="lg:order-last lg:w-80 lg:shrink-0 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto"/>
 
     <!-- min-w-0 lets the rows of cards scroll sideways instead of widening the page -->
     <div class="flex flex-col gap-6 min-w-0 lg:flex-1">
