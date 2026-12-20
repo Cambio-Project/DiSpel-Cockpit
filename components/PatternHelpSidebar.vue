@@ -126,9 +126,9 @@ function range([lower, upper]) {
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-pink-600/15"/></span>
             <span>Time window for T1</span>
           </li>
-          <li v-if="shared.hasSubTypeOutline" class="flex gap-2">
+          <li v-if="shared.outlinedSubType" class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm border border-dashed border-gray-500"/></span>
-            <span>Time window that only applies to the sub-type named in it</span>
+            <span>Time window that only applies to {{ shared.outlinedSubType }}</span>
           </li>
         </ul>
       </section>

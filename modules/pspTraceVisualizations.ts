@@ -18,7 +18,8 @@
  * that R comes before the window would open. For Before R, the Basic sub-type ignores an R before the lower
  * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
  * Likewise for Minimum/Maximum Duration, only Conservative constrains a P that already holds when the scope opens,
- * so its window from the opening is drawn as a dashed outline labelled "Conservative".
+ * so its window from the opening is drawn as a dashed outline. A pattern only has outlines of one sub-type, which the
+ * page's sidebar names: a label in the chart would cover the letters of the events (see outlinedSubType).
  * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their folders give the
  * bound k in `<pattern>_count.txt` instead of a time bound, and the window spans each whole scope instance.
  * Recurrence bounds how long P may be missing anywhere in the scope (see PERIODIC_PATTERNS), so its window also spans each
@@ -30,7 +31,7 @@
  * Response Invariance has the same windows as Response, but S must hold throughout them (see CONTINUAL_S_PATTERNS). Its S
  * is therefore a state, given in the column `rate_limiting_active` instead of `instance_started`, and consecutive
  * timesteps at which it holds are drawn as one band. If P comes so close to R that the window would only open after R,
- * Basic still checks S there, outside the scope, so that window is drawn as a dashed outline labelled "Basic".
+ * Basic still checks S there, outside the scope, so that window is drawn as a dashed outline.
  * Response Chain 1N continues Response with a chained event T1 (see CHAIN_PATTERNS), given in the column `instance_ready`.
  * Its own time bound is given in `<pattern>_chain_timebounds.txt`, and its window is drawn after every S inside a window of S.
  * Basic lets T1 occur after R, so where R cuts that window, Basic's whole window is drawn as a dashed outline.
@@ -580,7 +581,7 @@ function chainWindows(trace: Trace, lastTimestep: number): { window: [number, nu
     })
 }
 
-/** The windows that apply to a single sub-type only, drawn as a dashed outline labelled with it. */
+/** The windows that apply to a single sub-type only, drawn as a dashed outline. */
 function subTypeWindows(trace: Trace, lastTimestep: number): { subType: SubType, window: [number, number] }[] {
     const basicWindow = basicBeforeWindow(trace, lastTimestep)
     return [
@@ -676,15 +677,9 @@ function renderSvg(trace: Trace): string {
                 data: [
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
                     ...t1Windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.chainWindow}}, {xAxis: end}]),
-                    ...subTypeWindows(trace, lastTimestep).map(({subType, window: [start, end]}) => [{
+                    ...subTypeWindows(trace, lastTimestep).map(({window: [start, end]}) => [{
                         xAxis: start,
                         itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
-                        // Left-aligned: a centred label would overlap the y-axis when a narrow window starts at 0
-                        // For S_PATTERNS at the bottom: at the top it would cover the letters of the Q and S inside the window
-                        label: {
-                            show: true, position: trace.pattern in S_PATTERNS ? 'insideBottomLeft' : 'insideTopLeft',
-                            formatter: subType, color: COLORS.guide,
-                        },
                     }, {xAxis: end}]),
                     // One band per event occurrence, one timestep wide and centred on it (an S that lasts several
                     // timesteps is a single, wider band)
@@ -712,6 +707,18 @@ function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' 
     return S_PATTERNS[pattern] ?? (P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening')
 }
 
+/**
+ * The sub-type that the dashed outlines of a pattern apply to, null if it has none. The charts don't name it, so outlines
+ * of two sub-types couldn't be told apart.
+ */
+function outlinedSubType(traces: Trace[]): SubType | null {
+    const subTypes = new Set(traces.flatMap(t => subTypeWindows(t, t.points[t.points.length - 1][0]).map(({subType}) => subType)))
+    if (subTypes.size > 1) {
+        throw new Error(`[pspTraceVisualizations] ${traces[0].pattern} has outlines of several sub-types (${[...subTypes].join(', ')}), but the sidebar can only name one`)
+    }
+    return [...subTypes][0] ?? null
+}
+
 /** What the page's sidebar explains once for all traces of a pattern (see components/PatternHelpSidebar.vue). */
 function sharedProperties(traces: Trace[]) {
     const [trace] = traces
@@ -733,8 +740,7 @@ function sharedProperties(traces: Trace[]) {
         continualS: CONTINUAL_S_PATTERNS.has(pattern),
         hasS: pattern in S_PATTERNS,
         hasT1: CHAIN_PATTERNS.has(pattern),
-        // Whether the sidebar has to explain the dashed outlines
-        hasSubTypeOutline: traces.some(t => subTypeWindows(t, t.points[t.points.length - 1][0]).length > 0),
+        outlinedSubType: outlinedSubType(traces),
     }
 }
 
