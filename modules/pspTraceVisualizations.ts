@@ -22,7 +22,7 @@
  * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their folders give the
  * bound k in `<pattern>_count.txt` instead of a time bound, and the window spans each whole scope instance.
  * Recurrence bounds how long P may be missing anywhere in the scope (see PERIODIC_PATTERNS), so its window also spans each
- * whole scope instance, and the chart title gives the longest gap allowed instead of the time bound.
+ * whole scope instance, and the page's sidebar gives the longest gap allowed instead of the time bound.
  * Response, Precedence and Until relate P to a second event S (see S_PATTERNS): their traces have the additional
  * column `instance_started`, whose occurrences are drawn as bands like Q and R. Their windows show where S must occur,
  * after each P for Response, before each P for Precedence and after the opening of the scope instance for Until.
@@ -43,21 +43,14 @@ import * as echarts from 'echarts'
 const TEMPLATE_FILENAME = 'psp-trace-visualizations.mjs'
 const TRACES_DIR = 'pspTraces'
 
-// Same values as scopeOptions / occurrenceOptions / orderOptions in components/PSPWizard.vue, keyed lowercase
-const SCOPES: Record<string, string> = {
-    globally: 'Globally',
-    beforer: 'Before R',
-    afterq: 'After Q',
-    betweenqandr: 'Between Q and R',
-    afterquntilr: 'After Q Until R',
-}
-const PATTERNS: Record<string, string> = Object.fromEntries([
+// Same values as occurrenceOptions / orderOptions in components/PSPWizard.vue, lowercase
+const PATTERNS = new Set([
     'SteadyState', 'MinimumDuration', 'MaximumDuration', 'Recurrence', 'Universality', 'Absence', 'Existence',
     'BoundedEventExistence', 'BoundedExistence', 'TransientState',
     'Response', 'ResponseChain1N', 'ResponseChainN1', 'RelaxedResponseChain1N', 'RelaxedResponseChainN1',
     'ResponseInvariance', 'Precedence', 'PrecedenceChain1N', 'PrecedenceChainN1', 'RelaxedPrecedenceChain1N',
     'RelaxedPrecedenceChainN1', 'Until',
-].map(p => [p.toLowerCase(), p]))
+].map(p => p.toLowerCase()))
 // Patterns whose time bound is measured from each timestep at which P becomes satisfied, not from the opening of
 // the scope. Minimum Duration is mapped to ☐(P ∨ (¬P W ☐[lo,hi] P)), Maximum Duration to
 // ☐(P ∨ (¬P W (P ∧ ◇[lo,hi] ¬P))).
@@ -108,7 +101,8 @@ type TraceEvent = typeof EVENT_COLUMNS[EventColumn]
 // Event bands and time-bound windows extend half a timestep past the timesteps they include, so a point
 // on their edge is visibly inside. An event occurrence is thus drawn as a band one timestep wide, centred on it.
 const HALF_TIMESTEP = 0.5
-// The event columns a trace of each scope must have, no more and no fewer (plus patternEventColumns)
+// The event columns a trace of each scope must have, no more and no fewer (plus patternEventColumns). The scopes are the
+// values of scopeOptions in components/PSPWizard.vue, lowercase
 const SCOPE_EVENT_COLUMNS: Record<string, EventColumn[]> = {
     globally: [],
     beforer: ['deployment_ended'],
@@ -326,7 +320,7 @@ function collectTraces(tracesDir: string, warn: (msg: string) => void, onInvalid
     }
     const traces: Trace[] = []
     for (const patternDir of subdirectories(tracesDir)) {
-        if (!(patternDir in PATTERNS)) {
+        if (!PATTERNS.has(patternDir)) {
             warn(`Skipping ${TRACES_DIR}/${patternDir}: unknown pattern (expected a lowercase PSPWizard pattern name)`)
             continue
         }
@@ -367,8 +361,8 @@ function readTrace(
     if (!match) throw new TraceError(where, 'directory name must be <pattern>_<scope>_<n>')
     const [, pattern, scope, index] = match
     if (pattern !== patternDir) throw new TraceError(where, `pattern "${pattern}" does not match its folder "${patternDir}"`)
-    if (!(scope in SCOPES)) {
-        warn(`Skipping ${where}: unknown scope "${scope}" (expected one of ${Object.keys(SCOPES).join(', ')})`)
+    if (!(scope in SCOPE_EVENT_COLUMNS)) {
+        warn(`Skipping ${where}: unknown scope "${scope}" (expected one of ${Object.keys(SCOPE_EVENT_COLUMNS).join(', ')})`)
         return null
     }
     const file = (suffix: string) => join(dir, `${id}${suffix}`)
@@ -630,16 +624,13 @@ function labelLine({events}: Trace, event: TraceEvent, [first, last]: [number, n
 }
 
 function renderSvg(trace: Trace): string {
-    const {points, timeBounds, chainTimeBounds, count, threshold} = trace
+    const {points, threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
     // A tick every 5 timesteps, or every timestep if that would leave a trace with only the tick at 0
     const xInterval = lastTimestep < 5 ? 1 : 5
     const windows = boundWindows(trace, lastTimestep)
     const t1Windows = chainWindows(trace, lastTimestep).flatMap(({window}) => window ? [window] : [])
-    const boundsTitle = timeBounds && PERIODIC_PATTERNS.has(trace.pattern) ? `gap ≤ ${timeBounds[1]}` : timeBounds
-        ? [timeBounds, ...(chainTimeBounds ? [chainTimeBounds] : [])].map(([lo, hi]) => `[${lo}, ${hi}]`).join(', ')
-        : `≤ ${count}`
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [6, 8], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
@@ -648,25 +639,15 @@ function renderSvg(trace: Trace): string {
     chart.setOption({
         animation: false,
         textStyle: {fontFamily: 'ui-sans-serif, system-ui, sans-serif'},
-        title: {
-            text: `${PATTERNS[trace.pattern]} · ${SCOPES[trace.scope]} · ${boundsTitle}`,
-            left: 'center',
-            // With two time bounds the title is so wide that it would touch the topmost label of the y-axis
-            ...(chainTimeBounds ? {top: 0} : {}),
-            textStyle: {fontSize: 12, fontWeight: 600, color: COLORS.axis},
-        },
-        grid: {left: 48, right: 36, top: 34, bottom: 34},
+        grid: {left: 32, right: 36, top: 14, bottom: 22},
+        // The axes have no names: they are the same in every chart, so the page's sidebar gives them once
         xAxis: {
             type: 'value', min: 0, max: lastTimestep, interval: xInterval,
-            name: 'timestep', nameLocation: 'middle', nameGap: 22,
             axisLine, axisTick: {show: true}, splitLine: {show: false},
             axisLabel: {showMaxLabel: lastTimestep % xInterval === 0},
         },
         yAxis: {
             type: 'value', min: 0, max: Math.max(100, Math.ceil(maxValue / 20) * 20),
-            // Along the axis: at its top end the name would run into the centred title of the narrow chart
-            name: trace.metric, nameLocation: 'middle', nameRotate: 90, nameGap: 32,
-            nameTextStyle: {color: COLORS.axis},
             axisLine: {...axisLine, show: true}, axisTick: {show: true}, splitLine: {show: false},
         },
         series: [{
@@ -682,13 +663,12 @@ function renderSvg(trace: Trace): string {
                 silent: true,
                 symbol: 'none',
                 lineStyle: dashed,
+                // The page's sidebar gives the threshold and the time bounds
+                label: {show: false},
                 data: [
-                    ...windows.flatMap(([start, end]) => [
-                        {xAxis: start, label: {show: false}},
-                        {xAxis: end, label: {show: false}},
-                    ]),
-                    ...t1Windows.flat().map(xAxis => ({xAxis, label: {show: false}, lineStyle: {...dashed, color: COLORS.chainGuide}})),
-                    {yAxis: threshold.value, label: {formatter: `${threshold.op} ${threshold.value}`, color: COLORS.guide}},
+                    ...windows.flatMap(([start, end]) => [{xAxis: start}, {xAxis: end}]),
+                    ...t1Windows.flat().map(xAxis => ({xAxis, lineStyle: {...dashed, color: COLORS.chainGuide}})),
+                    {yAxis: threshold.value},
                 ],
             },
             markArea: {
