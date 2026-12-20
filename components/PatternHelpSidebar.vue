@@ -1,0 +1,151 @@
+<script setup>
+// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue
+const props = defineProps({
+  pattern: {
+    type: String,
+    required: true,
+  },
+  // See sharedProperties in modules/pspTraceVisualizations.ts. Missing for patterns without example traces.
+  shared: {
+    type: Object,
+    default: null,
+  },
+});
+
+// Same names as in displayOccurrenceOptions / displayOrderOptions in components/PSPWizard.vue, e.g. "Response Chain 1N"
+const patternName = computed(() => props.pattern.replace(/([a-z])([A-Z0-9])/g, '$1 $2'));
+
+// Same colors as COLORS.event in modules/pspTraceVisualizations.ts
+const events = computed(() => [
+  {key: 'Q', label: 'deployment started, opens the scope', swatch: 'bg-green-600/40'},
+  {key: 'R', label: 'deployment ended, closes the scope', swatch: 'bg-purple-600/40'},
+  // Where S must hold throughout the window, it is a state instead of an event (see sColumn in the same module)
+  ...(props.shared.hasS
+      ? [{key: 'S', label: props.shared.continualS ? 'rate limiting active' : 'instance started', swatch: 'bg-amber-600/40'}]
+      : []),
+  ...(props.shared.hasT1 ? [{key: 'T1', label: 'instance ready', swatch: 'bg-pink-600/40'}] : []),
+]);
+
+// "response_time" in the trace files
+const metricName = computed(() => props.shared.metric.replaceAll('_', ' '));
+
+// These patterns limit how often P holds or how long it is missing, and their windows span the whole scope
+const hasLimit = computed(() => props.shared.count != null || props.shared.periodic);
+
+function range([lower, upper]) {
+  return `[${lower}, ${upper}]`;
+}
+</script>
+
+<template>
+  <aside class="text-left text-sm text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-900 rounded-lg shadow ring-1 ring-gray-200 dark:ring-gray-800 p-4">
+    <h2 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
+      {{ patternName }}
+    </h2>
+
+    <div v-if="shared" class="mt-4 flex flex-col gap-4">
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Events</h3>
+        <ul class="mt-1 flex flex-col gap-1">
+          <li class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center justify-center"><span class="w-2 h-2 rounded-full bg-red-600"/></span>
+            <span>P: holds when <span class="whitespace-nowrap">{{ metricName }} {{ shared.threshold.op }} {{ shared.threshold.value }}</span></span>
+          </li>
+          <li v-for="event in events" :key="event.key" class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><span :class="['w-3 h-3 rounded-sm', event.swatch]"/></span>
+            <span>{{ event.key }}: {{ event.label }}</span>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">{{ hasLimit ? 'Limit' : 'Time bound' }}</h3>
+        <div class="mt-1 flex flex-col gap-2">
+          <!-- Bounded (Event) Existence bound how often P holds instead of when -->
+          <p v-if="shared.count != null">
+            P may hold at most {{ shared.count }} times in the scope.
+            <template v-if="shared.countsTimesteps">Every timestep at which P holds counts.</template>
+            <template v-else>A block of consecutive timesteps at which P holds counts once.</template>
+          </p>
+          <!-- Recurrence: the bound applies at every timestep of the scope, not once after its opening -->
+          <p v-else-if="shared.periodic">
+            At most {{ shared.timeBounds[1] }} timesteps in a row may be without P ("every {{ shared.timeBounds[1] }}" in the
+            PSP Wizard).
+          </p>
+          <!-- Response Chain 1N: S and the chained event T1 have their own time bounds. The mapping measures T1's from the
+               timestep after S (○◇[0,t] T1) -->
+          <template v-else-if="shared.chainTimeBounds">
+            <p>S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
+            <p>
+              T1 must occur {{ range(shared.chainTimeBounds) }} timesteps after S. Its bound counts from the timestep after
+              S, so "within {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard allows T1 up to
+              {{ shared.chainTimeBounds[1] }} timesteps after S.
+            </p>
+          </template>
+          <p v-else-if="shared.boundFrom === 'rise'">{{ range(shared.timeBounds) }} timesteps after P becomes satisfied.</p>
+          <p v-else-if="shared.boundFrom === 'beforeP'">S must occur {{ range(shared.timeBounds) }} timesteps before each P.</p>
+          <!-- Response Invariance: unlike for Response, one S inside the window is not enough -->
+          <p v-else-if="shared.continualS">
+            S must hold at every timestep in the window {{ range(shared.timeBounds) }} after each P.
+          </p>
+          <p v-else-if="shared.boundFrom === 'afterP'">S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
+          <template v-else>
+            <p>
+              <template v-if="shared.untilS">S must occur </template>{{ range(shared.timeBounds) }} timesteps after the scope
+              opens, i.e. after Q, or after timestep 0 in scopes without Q.
+            </p>
+            <!-- Until: the window just shows where S must occur, not where P must hold -->
+            <template v-if="shared.untilS">
+              <p>P must hold at every timestep from the opening of the scope up to the one before S, also before the window.</p>
+              <p>If R ends the scope inside the window, S is no longer needed.</p>
+            </template>
+          </template>
+        </div>
+      </section>
+
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">In the charts</h3>
+        <ul class="mt-1 flex flex-col gap-1">
+          <li class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-right" class="w-3 h-3"/></span>
+            <span>Horizontal axis: timestep</span>
+          </li>
+          <li class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><UIcon name="i-heroicons-arrow-long-up" class="w-3 h-3"/></span>
+            <span>Vertical axis: {{ metricName }}</span>
+          </li>
+          <li class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 border-t border-dashed border-gray-500"/></span>
+            <span>Threshold for P</span>
+          </li>
+          <li class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-blue-500/20"/></span>
+            <span>{{ hasLimit ? 'The scope' : shared.hasT1 ? 'Time window for S' : 'Time window' }}</span>
+          </li>
+          <li v-if="shared.hasT1" class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-pink-600/15"/></span>
+            <span>Time window for T1</span>
+          </li>
+          <li v-if="shared.hasSubTypeOutline" class="flex gap-2">
+            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm border border-dashed border-gray-500"/></span>
+            <span>Time window that only applies to the sub-type named in it</span>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Below the charts</h3>
+        <ul class="mt-1 flex flex-col gap-1">
+          <li class="flex items-center gap-1">
+            <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
+            The trace satisfies the sub-type
+          </li>
+          <li class="flex items-center gap-1">
+            <UIcon name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
+            The trace violates the sub-type
+          </li>
+        </ul>
+      </section>
+    </div>
+  </aside>
+</template>

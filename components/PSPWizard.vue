@@ -689,7 +689,7 @@ export default {
   methods: {
     toScenarioEditor,
     openSubTypeHelp() {
-      window.open(getPatternSubTypeHelpURL(this.pspSpecification.selectedPatternType, this.selectedPattern), '_blank');
+      window.open(getPatternSubTypeHelpURL(this.selectedPattern), '_blank');
     },
     async initFields() {
       this.scenario = await getScenario(this.simID);

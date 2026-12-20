@@ -6,7 +6,7 @@
  * module `#build/psp-trace-visualizations.mjs`. ECharts therefore never reaches the client bundle.
  *
  * All traces of a pattern share their threshold and time bounds (see PatternSettings). These are given once in the
- * pattern's folder.
+ * pattern's folder, and the page explains them once in its sidebar (components/PatternHelpSidebar.vue).
  *
  * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
@@ -332,9 +332,11 @@ function collectTraces(tracesDir: string, warn: (msg: string) => void, onInvalid
         }
         const settings = attempt(() => readPatternSettings(join(tracesDir, patternDir), patternDir))
         if (!settings) continue
+        let metric: string | undefined
         for (const id of subdirectories(join(tracesDir, patternDir))) {
-            const trace = attempt(() => readTrace(tracesDir, patternDir, id, settings, warn))
+            const trace = attempt(() => readTrace(tracesDir, patternDir, id, settings, metric, warn))
             if (!trace) continue
+            metric ??= trace.metric
             traces.push(trace)
         }
     }
@@ -354,8 +356,10 @@ function readPatternSettings(dir: string, pattern: string): PatternSettings {
     }
 }
 
+/** expectedMetric is the metric of the pattern's other traces, undefined for its first trace. */
 function readTrace(
-    tracesDir: string, patternDir: string, id: string, settings: PatternSettings, warn: (msg: string) => void,
+    tracesDir: string, patternDir: string, id: string, settings: PatternSettings, expectedMetric: string | undefined,
+    warn: (msg: string) => void,
 ): Trace | null {
     const dir = join(tracesDir, patternDir, id)
     const where = `${TRACES_DIR}/${patternDir}/${id}`
@@ -374,6 +378,11 @@ function readTrace(
             throw new TraceError(file(suffix), `all traces of a pattern share this setting, give it in ${TRACES_DIR}/${pattern}/${pattern}${suffix} instead`)
         }
     }
+    const csv = parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...patternEventColumns(pattern)])
+    // The threshold applies to the metric, and the page names both only once per pattern
+    if (expectedMetric !== undefined && csv.metric !== expectedMetric) {
+        throw new TraceError(file('.csv'), `metric "${csv.metric}" differs from "${expectedMetric}" in the other traces of this pattern`)
+    }
     return {
         ...settings,
         id,
@@ -381,7 +390,7 @@ function readTrace(
         title: parseTitle(file('_title.txt')),
         pattern,
         scope,
-        ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...patternEventColumns(pattern)]),
+        ...csv,
         verdicts: parseVerdicts(file('_verdicts.txt')),
     }
 }
@@ -577,6 +586,17 @@ function chainWindows(trace: Trace, lastTimestep: number): { window: [number, nu
     })
 }
 
+/** The windows that apply to a single sub-type only, drawn as a dashed outline labelled with it. */
+function subTypeWindows(trace: Trace, lastTimestep: number): { subType: SubType, window: [number, number] }[] {
+    const basicWindow = basicBeforeWindow(trace, lastTimestep)
+    return [
+        ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
+        ...basicPastCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
+        ...chainWindows(trace, lastTimestep).flatMap(({basic}) => basic ? [{subType: 'Basic' as const, window: basic}] : []),
+        ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
+    ]
+}
+
 /**
  * For PERIODIC_PATTERNS, whether the trace ends during a gap: a scope instance is still open and P doesn't hold at the last
  * timestep. Basic always fails then, whereas Liberal accepts the end of the trace in place of P (◇[0,c](P ∨ $END)).
@@ -616,19 +636,10 @@ function renderSvg(trace: Trace): string {
     // A tick every 5 timesteps, or every timestep if that would leave a trace with only the tick at 0
     const xInterval = lastTimestep < 5 ? 1 : 5
     const windows = boundWindows(trace, lastTimestep)
-    const basicWindow = basicBeforeWindow(trace, lastTimestep)
-    const chained = chainWindows(trace, lastTimestep)
-    const t1Windows = chained.flatMap(({window}) => window ? [window] : [])
+    const t1Windows = chainWindows(trace, lastTimestep).flatMap(({window}) => window ? [window] : [])
     const boundsTitle = timeBounds && PERIODIC_PATTERNS.has(trace.pattern) ? `gap ≤ ${timeBounds[1]}` : timeBounds
         ? [timeBounds, ...(chainTimeBounds ? [chainTimeBounds] : [])].map(([lo, hi]) => `[${lo}, ${hi}]`).join(', ')
         : `≤ ${count}`
-    // Windows that apply to a single sub-type only, drawn as a dashed outline labelled with it
-    const subTypeWindows: { subType: SubType, window: [number, number] }[] = [
-        ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
-        ...basicPastCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
-        ...chained.flatMap(({basic}) => basic ? [{subType: 'Basic' as const, window: basic}] : []),
-        ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
-    ]
     const maxValue = Math.max(threshold.value, ...points.map(p => p[1]))
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [6, 8], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
@@ -685,7 +696,7 @@ function renderSvg(trace: Trace): string {
                 data: [
                     ...windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.window}}, {xAxis: end}]),
                     ...t1Windows.map(([start, end]) => [{xAxis: start, itemStyle: {color: COLORS.chainWindow}}, {xAxis: end}]),
-                    ...subTypeWindows.map(({subType, window: [start, end]}) => [{
+                    ...subTypeWindows(trace, lastTimestep).map(({subType, window: [start, end]}) => [{
                         xAxis: start,
                         itemStyle: {color: 'transparent', borderColor: COLORS.guide, borderType: 'dashed', borderWidth: 1},
                         // Left-aligned: a centred label would overlap the y-axis when a narrow window starts at 0
@@ -721,39 +732,54 @@ function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' 
     return S_PATTERNS[pattern] ?? (P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening')
 }
 
+/** What the page's sidebar explains once for all traces of a pattern (see components/PatternHelpSidebar.vue). */
+function sharedProperties(traces: Trace[]) {
+    const [trace] = traces
+    const {pattern, metric, threshold, timeBounds, chainTimeBounds, count} = trace
+    return {
+        metric,
+        threshold,
+        timeBounds,
+        chainTimeBounds,
+        count,
+        boundFrom: boundFrom(trace),
+        // Every timestep at which P holds counts, not every block
+        countsTimesteps: COUNTS_TIMESTEPS.has(pattern),
+        // The sidebar says how long a gap without P may be instead of giving a time bound
+        periodic: PERIODIC_PATTERNS.has(pattern),
+        // P must hold from the opening up to S, which the charts don't show
+        untilS: S_PATTERNS[pattern] === 'opening',
+        // S is a state with its own column that must hold throughout the window
+        continualS: CONTINUAL_S_PATTERNS.has(pattern),
+        hasS: pattern in S_PATTERNS,
+        hasT1: CHAIN_PATTERNS.has(pattern),
+        // Whether the sidebar has to explain the dashed outlines
+        hasSubTypeOutline: traces.some(t => subTypeWindows(t, t.points[t.points.length - 1][0]).length > 0),
+    }
+}
+
+/** Keyed by lowercase pattern. Everything that isn't in shared belongs to a single trace and is shown on its card. */
 function generateManifest(tracesDir: string, warn: (msg: string) => void, onInvalid: (e: TraceError) => void) {
-    const manifest: Record<string, Record<string, unknown[]>> = {}
+    const manifest: Record<string, { shared: ReturnType<typeof sharedProperties>, scopes: Record<string, unknown[]> }> = {}
     const traces = collectTraces(tracesDir, warn, onInvalid).sort((a, b) => a.index - b.index)
     for (const trace of traces) {
-        const byScope = manifest[trace.pattern] ??= {}
-        ;(byScope[trace.scope] ??= []).push({
+        const lastTimestep = trace.points[trace.points.length - 1][0]
+        const {scopes} = manifest[trace.pattern] ??= {
+            shared: sharedProperties(traces.filter(t => t.pattern === trace.pattern)),
+            scopes: {},
+        }
+        ;(scopes[trace.scope] ??= []).push({
             id: trace.id,
             title: trace.title,
             svg: renderSvg(trace),
-            metric: trace.metric,
-            events: {Q: eventBlocks(trace, 'Q'), R: eventBlocks(trace, 'R'), S: eventBlocks(trace, 'S'), T1: eventBlocks(trace, 'T1')},
-            timeBounds: trace.timeBounds,
-            chainTimeBounds: trace.chainTimeBounds,
-            boundFrom: boundFrom(trace),
             // The page then explains the dashed outline of a P that comes too early for its whole window
-            earlyP: S_PATTERNS[trace.pattern] === 'beforeP'
-                && conservativeOpeningWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
-            // The page then explains that P must hold from the opening up to S, which the chart doesn't show
-            untilS: S_PATTERNS[trace.pattern] === 'opening',
-            // S is then a state with its own column, and the page says that it must hold throughout the window
-            continualS: CONTINUAL_S_PATTERNS.has(trace.pattern),
+            earlyP: S_PATTERNS[trace.pattern] === 'beforeP' && conservativeOpeningWindows(trace, lastTimestep).length > 0,
             // The page then explains the dashed outline of a P that comes too late for its window to open before R
-            lateP: basicPastCloseWindows(trace, trace.points[trace.points.length - 1][0]).length > 0,
+            lateP: basicPastCloseWindows(trace, lastTimestep).length > 0,
             // The page then explains the dashed outline of a T1 window that R cuts
-            lateT1: chainWindows(trace, trace.points[trace.points.length - 1][0]).some(({basic}) => basic),
-            // The page then says how long a gap without P may be instead of giving a time bound
-            periodic: PERIODIC_PATTERNS.has(trace.pattern),
+            lateT1: chainWindows(trace, lastTimestep).some(({basic}) => basic),
             // The page then explains why Basic fails and when Liberal doesn't
             endsInGap: endsInGap(trace),
-            count: trace.count,
-            // The page then says that every timestep at which P holds counts, not every block
-            countsTimesteps: COUNTS_TIMESTEPS.has(trace.pattern),
-            threshold: trace.threshold,
             verdicts: trace.verdicts,
         })
     }

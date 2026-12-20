@@ -68,6 +68,6 @@ export function openPrometheusTab(){
     window.open(url, '_blank');
 }
 
-export function getPatternSubTypeHelpURL(patternType, pattern) {
-    return '/patternSubTypeHelpSite?type=' + encodeURIComponent(patternType) + '&pattern=' + encodeURIComponent(pattern)
+export function getPatternSubTypeHelpURL(pattern) {
+    return '/patternSubTypeHelpSite?pattern=' + encodeURIComponent(pattern)
 }
