@@ -5,6 +5,9 @@
  * trace to an SVG string with ECharts' server-side renderer and exposes the result as the generated
  * module `#build/psp-trace-visualizations.mjs`. ECharts therefore never reaches the client bundle.
  *
+ * All traces of a pattern share their threshold and time bounds (see PatternSettings). These are given once in the
+ * pattern's folder.
+ *
  * Besides the metric, a trace CSV has one 0/1 column per scope event of its scope (see SCOPE_EVENT_COLUMNS):
  * `deployment_started` marks Q (opens the scope) and `deployment_ended` marks R (closes it). Occurrences are
  * optional, so a trace can also show a scope that never opens or never closes. Every occurrence is highlighted
@@ -16,8 +19,8 @@
  * bound (`◇[lo,∞]R → …`), so when the first R comes before it, Basic's window is drawn as an extra dashed outline.
  * Likewise for Minimum/Maximum Duration, only Conservative constrains a P that already holds when the scope opens,
  * so its window from the opening is drawn as a dashed outline labelled "Conservative".
- * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their traces give the
- * bound k in `<id>_count.txt` instead of a time bound, and the window spans each whole scope instance.
+ * Bounded (Event) Existence bound how often P holds instead of when (see COUNT_PATTERNS): their folders give the
+ * bound k in `<pattern>_count.txt` instead of a time bound, and the window spans each whole scope instance.
  * Recurrence bounds how long P may be missing anywhere in the scope (see PERIODIC_PATTERNS), so its window also spans each
  * whole scope instance, and the chart title gives the longest gap allowed instead of the time bound.
  * Response, Precedence and Until relate P to a second event S (see S_PATTERNS): their traces have the additional
@@ -29,7 +32,7 @@
  * timesteps at which it holds are drawn as one band. If P comes so close to R that the window would only open after R,
  * Basic still checks S there, outside the scope, so that window is drawn as a dashed outline labelled "Basic".
  * Response Chain 1N continues Response with a chained event T1 (see CHAIN_PATTERNS), given in the column `instance_ready`.
- * Its own time bound is given in `<id>_chain_timebounds.txt`, and its window is drawn after every S inside a window of S.
+ * Its own time bound is given in `<pattern>_chain_timebounds.txt`, and its window is drawn after every S inside a window of S.
  * Basic lets T1 occur after R, so where R cuts that window, Basic's whole window is drawn as a dashed outline.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
@@ -60,8 +63,8 @@ const PATTERNS: Record<string, string> = Object.fromEntries([
 // ☐(P ∨ (¬P W (P ∧ ◇[lo,hi] ¬P))).
 const P_ANCHORED_PATTERNS = new Set(['minimumduration', 'maximumduration'])
 // Patterns that bound how often P holds in a scope instance ("at most k times") instead of when. Their mappings
-// ignore the time bound, so a trace gives k in <id>_count.txt instead of <id>_timebounds.txt, and its window spans
-// the whole scope instance. Bounded Existence counts the blocks in which P holds, Bounded Event Existence every
+// ignore the time bound, so their folder has k in <pattern>_count.txt instead of <pattern>_timebounds.txt, and a window
+// spans the whole scope instance. Bounded Existence counts the blocks in which P holds, Bounded Event Existence every
 // timestep at which P holds (see COUNTS_TIMESTEPS).
 const COUNT_PATTERNS = new Set(['boundedexistence', 'boundedeventexistence'])
 const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
@@ -85,8 +88,8 @@ const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening'> = {
 // that lasts several timesteps, so it has its own CSV column (see sColumn).
 const CONTINUAL_S_PATTERNS = new Set(['responseinvariance'])
 // The S_PATTERNS in which S must be followed by a chained event T1 with its own time bound. Response Chain 1N is mapped to
-// ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). Because of the ○, T1 must occur in [S+1, S+t+1], which a trace gives as "1, t+1" in
-// <id>_chain_timebounds.txt. The pattern catalog defines only upper bounds for it, so both lower bounds are fixed.
+// ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). Because of the ○, T1 must occur in [S+1, S+t+1], which is given as "1, t+1" in
+// <pattern>_chain_timebounds.txt. The pattern catalog defines only upper bounds for it, so both lower bounds are fixed.
 const CHAIN_PATTERNS = new Set(['responsechain1n'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
@@ -136,7 +139,25 @@ const OPERATORS: Record<Operator, (a: number, b: number) => boolean> = {
     '==': (a, b) => a === b,
 }
 
-interface Trace {
+/** What all traces of a pattern share. Given once per pattern, in files in the pattern's folder. */
+interface PatternSettings {
+    threshold: { op: Operator, value: number }
+    /** Null for COUNT_PATTERNS, which have count instead. */
+    timeBounds: [number, number] | null
+    /** The time bound of T1, measured from S, for CHAIN_PATTERNS only. */
+    chainTimeBounds: [number, number] | null
+    /** How often P may hold in a scope instance, for COUNT_PATTERNS only. */
+    count: number | null
+}
+// The files of PatternSettings, prefixed with the pattern
+const SETTINGS_SUFFIXES = {
+    threshold: '_threshold.txt',
+    timeBounds: '_timebounds.txt',
+    chainTimeBounds: '_chain_timebounds.txt',
+    count: '_count.txt',
+} satisfies Record<keyof PatternSettings, string>
+
+interface Trace extends PatternSettings {
     id: string
     index: number
     /** Names the case the trace shows, shown above its chart. */
@@ -147,13 +168,6 @@ interface Trace {
     points: [number, number][]
     /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS, T1 in CHAIN_PATTERNS. */
     events: Record<TraceEvent, number[]>
-    /** Null for COUNT_PATTERNS, which have count instead. */
-    timeBounds: [number, number] | null
-    /** The time bound of T1, measured from S, for CHAIN_PATTERNS only. */
-    chainTimeBounds: [number, number] | null
-    /** How often P may hold in a scope instance, for COUNT_PATTERNS only. */
-    count: number | null
-    threshold: { op: Operator, value: number }
     verdicts: Partial<Record<SubType, boolean>>
 }
 
@@ -252,8 +266,8 @@ function parseTimeBounds(file: string): [number, number] {
 }
 
 /**
- * The time bounds of CHAIN_PATTERNS and PERIODIC_PATTERNS. Their mappings have no lower bound, so one in a trace would show
- * a wrong window.
+ * The time bounds of CHAIN_PATTERNS and PERIODIC_PATTERNS. Their mappings have no lower bound, so giving one would show
+ * wrong windows.
  */
 function parseUpperTimeBounds(file: string, lower: 0 | 1): [number, number] {
     const bounds = parseTimeBounds(file)
@@ -269,7 +283,7 @@ function parseCount(file: string): number {
     return count
 }
 
-function parseThreshold(file: string): Trace['threshold'] {
+function parseThreshold(file: string): PatternSettings['threshold'] {
     const lines = readLines(file)
     const match = lines.length === 1 ? lines[0].match(/^(>=|<=|==|>|<)\s*(.+)$/) : null
     if (!match) throw new TraceError(file, `expected a single line "<operator> <value>" with operator one of ${Object.keys(OPERATORS).join(' ')}`)
@@ -295,29 +309,54 @@ function subdirectories(dir: string): string[] {
     return readdirSync(dir).filter(name => statSync(join(dir, name)).isDirectory()).sort()
 }
 
-/** Invalid traces are passed to onInvalid, which either throws (build) or logs and skips them (dev). */
+/**
+ * Invalid traces are passed to onInvalid, which either throws (build) or logs and skips them (dev). Without valid
+ * settings, all traces of the pattern are skipped.
+ */
 function collectTraces(tracesDir: string, warn: (msg: string) => void, onInvalid: (e: TraceError) => void): Trace[] {
     if (!existsSync(tracesDir)) return []
+    const attempt = <T>(read: () => T): T | null => {
+        try {
+            return read()
+        } catch (e) {
+            if (!(e instanceof TraceError)) throw e
+            onInvalid(e)
+            return null
+        }
+    }
     const traces: Trace[] = []
     for (const patternDir of subdirectories(tracesDir)) {
         if (!(patternDir in PATTERNS)) {
             warn(`Skipping ${TRACES_DIR}/${patternDir}: unknown pattern (expected a lowercase PSPWizard pattern name)`)
             continue
         }
+        const settings = attempt(() => readPatternSettings(join(tracesDir, patternDir), patternDir))
+        if (!settings) continue
         for (const id of subdirectories(join(tracesDir, patternDir))) {
-            try {
-                const trace = readTrace(tracesDir, patternDir, id, warn)
-                if (trace) traces.push(trace)
-            } catch (e) {
-                if (!(e instanceof TraceError)) throw e
-                onInvalid(e)
-            }
+            const trace = attempt(() => readTrace(tracesDir, patternDir, id, settings, warn))
+            if (!trace) continue
+            traces.push(trace)
         }
     }
     return traces
 }
 
-function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg: string) => void): Trace | null {
+function readPatternSettings(dir: string, pattern: string): PatternSettings {
+    const file = (setting: keyof PatternSettings) => join(dir, `${pattern}${SETTINGS_SUFFIXES[setting]}`)
+    const counted = COUNT_PATTERNS.has(pattern)
+    const chained = CHAIN_PATTERNS.has(pattern)
+    const onlyUpper = chained || PERIODIC_PATTERNS.has(pattern)
+    return {
+        threshold: parseThreshold(file('threshold')),
+        timeBounds: counted ? null : onlyUpper ? parseUpperTimeBounds(file('timeBounds'), 0) : parseTimeBounds(file('timeBounds')),
+        chainTimeBounds: chained ? parseUpperTimeBounds(file('chainTimeBounds'), 1) : null,
+        count: counted ? parseCount(file('count')) : null,
+    }
+}
+
+function readTrace(
+    tracesDir: string, patternDir: string, id: string, settings: PatternSettings, warn: (msg: string) => void,
+): Trace | null {
     const dir = join(tracesDir, patternDir, id)
     const where = `${TRACES_DIR}/${patternDir}/${id}`
     const match = id.match(/^(.+)_([^_]+)_(\d+)$/)
@@ -329,20 +368,20 @@ function readTrace(tracesDir: string, patternDir: string, id: string, warn: (msg
         return null
     }
     const file = (suffix: string) => join(dir, `${id}${suffix}`)
-    const counted = COUNT_PATTERNS.has(pattern)
-    const chained = CHAIN_PATTERNS.has(pattern)
-    const onlyUpper = chained || PERIODIC_PATTERNS.has(pattern)
+    // A trace can't override the settings of its pattern, so such a file would be ignored silently
+    for (const suffix of Object.values(SETTINGS_SUFFIXES)) {
+        if (existsSync(file(suffix))) {
+            throw new TraceError(file(suffix), `all traces of a pattern share this setting, give it in ${TRACES_DIR}/${pattern}/${pattern}${suffix} instead`)
+        }
+    }
     return {
+        ...settings,
         id,
         index: Number(index),
         title: parseTitle(file('_title.txt')),
         pattern,
         scope,
         ...parseCsv(file('.csv'), [...SCOPE_EVENT_COLUMNS[scope], ...patternEventColumns(pattern)]),
-        timeBounds: counted ? null : onlyUpper ? parseUpperTimeBounds(file('_timebounds.txt'), 0) : parseTimeBounds(file('_timebounds.txt')),
-        chainTimeBounds: chained ? parseUpperTimeBounds(file('_chain_timebounds.txt'), 1) : null,
-        count: counted ? parseCount(file('_count.txt')) : null,
-        threshold: parseThreshold(file('_threshold.txt')),
         verdicts: parseVerdicts(file('_verdicts.txt')),
     }
 }
@@ -729,11 +768,11 @@ export default defineNuxtModule({
 
         addTemplate({
             filename: TEMPLATE_FILENAME,
-            // A broken trace fails `nuxt build`. In dev it is only logged and skipped: a failing template would
+            // A broken trace or pattern setting fails `nuxt build`. In dev it is only logged and skipped: a failing template would
             // leave the dev server broken until a manual restart, even after the file is fixed.
             getContents: () => generateManifest(tracesDir, msg => logger.warn(msg), e => {
                 if (!nuxt.options.dev) throw e
-                logger.error(`${e.message} (trace skipped)`)
+                logger.error(`${e.message} (skipped)`)
             }),
         })
 
