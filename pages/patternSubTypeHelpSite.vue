@@ -31,6 +31,24 @@ function tracesFor(scope) {
 function subTypesOf(trace) {
   return subTypes.filter(subType => subType in trace.verdicts);
 }
+
+// The filters, which the user sets in the sidebar
+const selectedScopes = ref(scopes.map(scope => scope.value));
+const onlyDiffering = ref(false);
+
+// Filters scopes instead of using selectedScopes directly, which is in the order in which the user checked the boxes
+const visibleScopes = computed(() => scopes.filter(scope => selectedScopes.value.includes(scope.value)));
+
+// With a single sub-type there are no verdicts that could differ
+const hasSeveralSubTypes = Object.values(tracesOfPattern).flat().some(trace => subTypesOf(trace).length > 1);
+
+function verdictsDiffer(trace) {
+  return new Set(Object.values(trace.verdicts)).size > 1;
+}
+
+function visibleTracesFor(scope) {
+  return onlyDiffering.value ? tracesFor(scope).filter(verdictsDiffer) : tracesFor(scope);
+}
 </script>
 
 <template>
@@ -39,22 +57,23 @@ function subTypesOf(trace) {
   <div class="p-6 flex flex-col lg:flex-row lg:items-start gap-6">
     <!-- top-24 is where the sidebar starts (the line breaks in Navbar.vue plus p-6), so it keeps its distance to the fixed
          navbar while scrolling. 7.5rem is that plus the bottom padding, so the end of the page doesn't push it up. -->
-    <PatternHelpSidebar :pattern="pattern" :shared="shared"
+    <PatternHelpSidebar v-model:selected-scopes="selectedScopes" v-model:only-differing="onlyDiffering"
+                        :pattern="pattern" :shared="shared" :scopes="scopes" :has-several-sub-types="hasSeveralSubTypes"
                         class="lg:order-last lg:w-80 lg:shrink-0 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:overflow-y-auto"/>
 
     <!-- min-w-0 lets the rows of cards scroll sideways instead of widening the page -->
     <div class="flex flex-col gap-6 min-w-0 lg:flex-1">
-      <section v-for="scope in scopes" :key="scope.value" :data-scope="scope.value">
+      <section v-for="scope in visibleScopes" :key="scope.value" :data-scope="scope.value">
         <UDivider :label="scope.label"/>
         <div class="min-h-32 mt-4">
           <!-- Two rows, filled column by column, that scroll sideways. The padding keeps the cards' ring and
                shadow from being clipped by the scroll container and leaves room for the scrollbar. relative makes
                the rows clip the cards' absolutely positioned sr-only texts too, which would widen the page. -->
-          <div v-if="tracesFor(scope).length"
+          <div v-if="visibleTracesFor(scope).length"
                class="relative grid grid-rows-[auto_auto] grid-flow-col auto-cols-[min(24.5rem,85vw)] gap-4 overflow-x-auto snap-x p-1 pb-3">
             <!-- 24.5rem: the 360px chart (CHART_WIDTH in modules/pspTraceVisualizations.ts) plus the body padding.
                  Nuxt UI merges these paddings into its defaults, hence the sm: variants. -->
-            <UCard v-for="trace in tracesFor(scope)" :key="trace.id" class="snap-start"
+            <UCard v-for="trace in visibleTracesFor(scope)" :key="trace.id" class="snap-start"
                    :ui="{header: {padding: 'px-4 py-3 sm:px-4'}, body: {padding: 'p-4 sm:p-4'}}">
               <template #header>
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ trace.title }}</h3>
@@ -96,10 +115,14 @@ function subTypesOf(trace) {
             </UCard>
           </div>
           <p v-else class="text-sm text-gray-500 dark:text-gray-400">
-            No example traces for this scope yet.
+            <template v-if="tracesFor(scope).length">The sub-types have the same verdict in all traces of this scope.</template>
+            <template v-else>No example traces for this scope yet.</template>
           </p>
         </div>
       </section>
+      <p v-if="!visibleScopes.length" class="text-sm text-gray-500 dark:text-gray-400">
+        No scope is selected in the filter.
+      </p>
     </div>
   </div>
 </template>

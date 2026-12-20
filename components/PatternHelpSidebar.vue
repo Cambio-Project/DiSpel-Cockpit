@@ -1,6 +1,7 @@
 <script setup>
-// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue.
-// The sidebar should fit a page area about 750px high without scrolling, so the texts are short.
+// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue, and
+// holds the controls that filter them. The page applies the filters. The sidebar should fit a page area about 750px high
+// without scrolling, so the texts are short.
 const props = defineProps({
   pattern: {
     type: String,
@@ -11,7 +12,25 @@ const props = defineProps({
     type: Object,
     default: null,
   },
+  // All scopes that can be selected, as {value, label}
+  scopes: {
+    type: Array,
+    required: true,
+  },
+  // Whether the verdicts of a trace can differ at all
+  hasSeveralSubTypes: {
+    type: Boolean,
+    default: false,
+  },
 });
+
+// The values of the scopes to show
+const selectedScopes = defineModel('selectedScopes', {type: Array, required: true});
+// Whether to show only the traces for which the verdicts of the sub-types differ
+const onlyDiffering = defineModel('onlyDiffering', {type: Boolean, required: true});
+
+// Nuxt UI merges these into its defaults. They make the labels look like the other texts in the sidebar.
+const checkboxUi = {inner: 'ms-1.5', label: 'font-normal dark:text-gray-300'};
 
 // Same names as in displayOccurrenceOptions / displayOrderOptions in components/PSPWizard.vue, e.g. "Response Chain 1N"
 const patternName = computed(() => props.pattern.replace(/([a-z])([A-Z0-9])/g, '$1 $2'));
@@ -147,6 +166,19 @@ function range([lower, upper]) {
             Violated
           </li>
         </ul>
+      </section>
+
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Filter</h3>
+        <fieldset class="mt-1">
+          <legend class="sr-only">Scopes</legend>
+          <div class="flex flex-wrap gap-x-3 gap-y-1">
+            <UCheckbox v-for="scope in scopes" :key="scope.value" v-model="selectedScopes" :value="scope.value"
+                       :label="scope.label" name="scopes" :ui="checkboxUi"/>
+          </div>
+        </fieldset>
+        <UCheckbox v-if="hasSeveralSubTypes" v-model="onlyDiffering" label="Only traces where the verdicts differ"
+                   name="onlyDiffering" :ui="checkboxUi" class="mt-1"/>
       </section>
     </div>
   </aside>
