@@ -38,6 +38,7 @@
  * Response Chain N1 reverses the roles: S followed by T1 is the trigger and P the response. The window of T1 is drawn after
  * every S and the window of P after every T1 that completes a chain (see chainEnds). Basic still counts a T1 or P at R's own
  * timestep, so where R cuts one of the windows, Basic's window up to and including R is drawn as a dashed outline.
+ * The Relaxed Response Chains are drawn like the normal ones, except that T1's window already starts at S's own timestep.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -80,6 +81,8 @@ const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening' | 'afterChain'
     responseinvariance: 'afterP',
     responsechain1n: 'afterP',
     responsechainn1: 'afterChain',
+    relaxedresponsechain1n: 'afterP',
+    relaxedresponsechainn1: 'afterChain',
     precedence: 'beforeP',
     until: 'opening',
 }
@@ -89,9 +92,15 @@ const CONTINUAL_S_PATTERNS = new Set(['responseinvariance'])
 // The S_PATTERNS in which S is followed by a chained event T1 with its own time bound. In Response Chain 1N, the chain is the
 // response: it is mapped to ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). In Response Chain N1, it is the trigger, so an S without a T1
 // requires nothing: ☐((S ∧ ○◇[0,t] T1) → (S ∧ ○◇[0,t](T1 ∧ ◇[0,hi] P))). Because of the ○, T1 must occur in [S+1, S+t+1],
-// which is given as "1, t+1" in <pattern>_chain_timebounds.txt. The pattern catalog defines only upper bounds for the
-// Response chains, so both lower bounds are fixed.
-const CHAIN_PATTERNS = new Set(['responsechain1n', 'responsechainn1'])
+// which is given as "1, t+1" in <pattern>_chain_timebounds.txt. The mappings of the Relaxed Response Chains are the same
+// without the ○, so T1 must occur in [S, S+t], given as "0, t". The pattern catalog defines only upper bounds for the
+// Response chains, so the lower bounds are fixed: the one of S (or P) is 0, and the values here are the ones of T1.
+const CHAIN_PATTERNS: Record<string, 0 | 1> = {
+    responsechain1n: 1,
+    responsechainn1: 1,
+    relaxedresponsechain1n: 0,
+    relaxedresponsechainn1: 0,
+}
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -128,7 +137,7 @@ function sColumn(pattern: string): EventColumn {
 function patternEventColumns(pattern: string): EventColumn[] {
     return [
         ...(pattern in S_PATTERNS ? [sColumn(pattern)] : []),
-        ...(CHAIN_PATTERNS.has(pattern) ? ['instance_ready' as const] : []),
+        ...(pattern in CHAIN_PATTERNS ? ['instance_ready' as const] : []),
     ]
 }
 
@@ -348,12 +357,12 @@ function collectTraces(tracesDir: string, warn: (msg: string) => void, onInvalid
 function readPatternSettings(dir: string, pattern: string): PatternSettings {
     const file = (setting: keyof PatternSettings) => join(dir, `${pattern}${SETTINGS_SUFFIXES[setting]}`)
     const counted = COUNT_PATTERNS.has(pattern)
-    const chained = CHAIN_PATTERNS.has(pattern)
+    const chained = pattern in CHAIN_PATTERNS
     const onlyUpper = chained || PERIODIC_PATTERNS.has(pattern)
     return {
         threshold: parseThreshold(file('threshold')),
         timeBounds: counted ? null : onlyUpper ? parseUpperTimeBounds(file('timeBounds'), 0) : parseTimeBounds(file('timeBounds')),
-        chainTimeBounds: chained ? parseUpperTimeBounds(file('chainTimeBounds'), 1) : null,
+        chainTimeBounds: chained ? parseUpperTimeBounds(file('chainTimeBounds'), CHAIN_PATTERNS[pattern]) : null,
         count: counted ? parseCount(file('count')) : null,
     }
 }
@@ -791,7 +800,7 @@ function sharedProperties(traces: Trace[]) {
         // S is a state with its own column that must hold throughout the window
         continualS: CONTINUAL_S_PATTERNS.has(pattern),
         hasS: pattern in S_PATTERNS,
-        hasT1: CHAIN_PATTERNS.has(pattern),
+        hasT1: pattern in CHAIN_PATTERNS,
         outlinedSubType: outlinedSubType(traces),
     }
 }
