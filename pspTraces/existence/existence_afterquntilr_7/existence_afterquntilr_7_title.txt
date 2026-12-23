@@ -1,1 +1,1 @@
-R before the window: only Conservative fails
+Scope shorter than the lower bound

@@ -1,1 +1,1 @@
-R before the window: Conservative fails even with S in time
+Scope shorter than the lower bound, S in time

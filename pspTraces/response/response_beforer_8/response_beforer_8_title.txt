@@ -1,1 +1,1 @@
-R before the window: only Conservative fails
+P in a scope shorter than the lower bound
