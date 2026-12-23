@@ -1,3 +1,0 @@
-Basic: true
-Liberal: true
-Conservative: true

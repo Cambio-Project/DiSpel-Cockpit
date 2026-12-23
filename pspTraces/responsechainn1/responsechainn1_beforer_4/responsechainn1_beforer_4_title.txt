@@ -1,1 +1,1 @@
-R ends the window early
+P together with R: only Basic passes

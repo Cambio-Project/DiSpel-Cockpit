@@ -1,1 +1,1 @@
-P together with R: only Basic passes
+No Q: nothing to check

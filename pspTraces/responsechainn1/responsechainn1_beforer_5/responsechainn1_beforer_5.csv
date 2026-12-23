@@ -5,8 +5,8 @@ timestep, response_time, deployment_ended, instance_started, instance_ready
 3, 70, 0, 0, 0
 4, 60, 0, 1, 0
 5, 65, 0, 0, 0
-6, 70, 1, 0, 0
-7, 65, 0, 0, 1
+6, 70, 0, 0, 0
+7, 65, 1, 0, 1
 8, 60, 0, 0, 0
 9, 55, 0, 0, 0
 10, 57, 0, 0, 0

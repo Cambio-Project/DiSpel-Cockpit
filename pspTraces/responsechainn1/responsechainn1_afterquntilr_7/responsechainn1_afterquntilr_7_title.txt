@@ -1,1 +1,1 @@
-R ends the window early
+T1 together with R: only Basic fails

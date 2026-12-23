@@ -1,1 +1,1 @@
-S and T1 out of scope: stimulus not met, no P needed
+R ends the window early

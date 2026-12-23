@@ -1,1 +1,1 @@
-S and T1 out of scope: stimulus not met, no P needed
+P together with R: only Basic passes

@@ -1,7 +1,7 @@
 <script setup>
 // Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue, and
 // holds the controls that filter them. The page applies the filters. The sidebar should fit a page area about 750px high
-// without scrolling, so the texts are short.
+// without scrolling, so the texts are short. Only the Response chains may exceed that: their texts replace example traces.
 const props = defineProps({
   pattern: {
     type: String,
@@ -52,11 +52,18 @@ const metricName = computed(() => props.shared.metric.replaceAll('_', ' '));
 // These patterns limit how often P holds or how long it is missing, and their windows span the whole scope
 const hasLimit = computed(() => props.shared.count != null || props.shared.periodic);
 
+// In Response Chain N1, S followed by T1 is what requires P. In Response Chain 1N, it is what P requires.
+const chainIsStimulus = computed(() => props.shared.boundFrom === 'afterChain');
+
+// The bound entered in the PSP Wizard is one less than the one the charts show
+const chainBoundHint = computed(() =>
+    `"within ${props.shared.chainTimeBounds[1] - 1}" in the PSP Wizard, which counts from the timestep after S`);
+
 // The blue window. Only the chains also have a second one, for T1
 const mainWindowLabel = computed(() => {
   if (hasLimit.value) return 'The scope';
   if (!props.shared.hasT1) return 'Time window';
-  return props.shared.boundFrom === 'afterChain' ? 'Time window for P' : 'Time window for S';
+  return chainIsStimulus.value ? 'Time window for P' : 'Time window for S';
 });
 
 function range([lower, upper]) {
@@ -85,7 +92,56 @@ function range([lower, upper]) {
         </ul>
       </section>
 
-      <section>
+      <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope.
+           The mapping measures T1's time bound from the timestep after S (○◇[0,t] T1) -->
+      <template v-if="shared.chainTimeBounds">
+        <section>
+          <h3 class="font-semibold text-gray-900 dark:text-white">Stimulus</h3>
+          <div class="mt-1 flex flex-col gap-2">
+            <!-- Response Chain N1: S followed by T1 requires P, not the other way round -->
+            <template v-if="chainIsStimulus">
+              <p>
+                S, followed by T1 <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps later
+                ({{ chainBoundHint }}). Both must lie in the scope.
+              </p>
+              <p>
+                No P is needed if S or T1 occurs alone, if T1 comes before or together with S, or if T1 comes too late.
+              </p>
+            </template>
+            <p v-else>P. Without a P in the scope, S and T1 aren't needed.</p>
+          </div>
+        </section>
+
+        <section>
+          <h3 class="font-semibold text-gray-900 dark:text-white">Response</h3>
+          <div class="mt-1 flex flex-col gap-2">
+            <template v-if="chainIsStimulus">
+              <p>
+                P must hold at least once <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after
+                T1. P together with T1 counts, P before T1 doesn't.
+              </p>
+              <p>
+                Every S followed by T1 needs a P, but several S can share one T1 or one P. If several T1 follow an S, P after
+                one of them is enough.
+              </p>
+            </template>
+            <template v-else>
+              <p>
+                S must occur <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after each P, and T1
+                <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps after that S
+                ({{ chainBoundHint }}).
+              </p>
+              <p>S together with P counts, T1 together with S doesn't. S or T1 alone, or T1 before S, isn't enough.</p>
+              <p>If several S follow a P, T1 after one of them is enough. One S and T1 can answer several P.</p>
+            </template>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              This works the same in every scope. The charts in Globally show examples.
+            </p>
+          </div>
+        </section>
+      </template>
+
+      <section v-else>
         <h3 class="font-semibold text-gray-900 dark:text-white">{{ hasLimit ? 'Limit' : 'Time bound' }}</h3>
         <div class="mt-1 flex flex-col gap-2">
           <!-- Bounded (Event) Existence bound how often P holds instead of when -->
@@ -99,24 +155,6 @@ function range([lower, upper]) {
             At most {{ shared.timeBounds[1] }} timesteps in a row may be without P ("every {{ shared.timeBounds[1] }}" in the
             PSP Wizard).
           </p>
-          <!-- Response Chain N1: S followed by T1 requires P, not the other way round -->
-          <template v-else-if="shared.boundFrom === 'afterChain'">
-            <p>
-              If T1 occurs {{ range(shared.chainTimeBounds) }} timesteps after S ("within
-              {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard, which counts from the timestep after S), P must hold at
-              least once <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after T1.
-            </p>
-            <p>If several T1 follow an S, P after one of them is enough.</p>
-          </template>
-          <!-- Response Chain 1N: S and the chained event T1 have their own time bounds. The mapping measures T1's from the
-               timestep after S (○◇[0,t] T1) -->
-          <template v-else-if="shared.chainTimeBounds">
-            <p>S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
-            <p>
-              T1 must occur {{ range(shared.chainTimeBounds) }} timesteps after S ("within
-              {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard, which counts from the timestep after S).
-            </p>
-          </template>
           <p v-else-if="shared.boundFrom === 'rise'">{{ range(shared.timeBounds) }} timesteps after P becomes satisfied.</p>
           <p v-else-if="shared.boundFrom === 'beforeP'">S must occur {{ range(shared.timeBounds) }} timesteps before each P.</p>
           <!-- Response Invariance: unlike for Response, one S inside the window is not enough -->

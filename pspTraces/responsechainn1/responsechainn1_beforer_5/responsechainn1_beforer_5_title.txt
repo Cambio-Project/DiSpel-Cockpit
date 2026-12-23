@@ -1,1 +1,1 @@
-R between S and T1: stimulus not met, no P needed
+T1 together with R: only Basic fails

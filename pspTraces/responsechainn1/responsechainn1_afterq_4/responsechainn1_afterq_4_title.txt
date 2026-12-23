@@ -1,1 +1,1 @@
-Q between S and T1: stimulus not met, no P needed
+No Q: nothing to check

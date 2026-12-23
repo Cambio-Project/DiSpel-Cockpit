@@ -1,1 +1,1 @@
-T1 together with R: only Basic fails
+The trace ends inside the window

@@ -1,1 +1,1 @@
-S without T1: stimulus not met, no P needed
+Every chain needs a P

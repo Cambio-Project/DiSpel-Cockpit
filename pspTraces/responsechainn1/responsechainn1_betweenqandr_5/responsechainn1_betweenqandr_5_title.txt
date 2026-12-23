@@ -1,1 +1,1 @@
-Every Q-to-R scope is checked
+R ends the window early
