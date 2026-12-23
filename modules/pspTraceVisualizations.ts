@@ -39,6 +39,8 @@
  * every S and the window of P after every T1 that completes a chain (see chainEnds). Basic still counts a T1 or P at R's own
  * timestep, so where R cuts one of the windows, Basic's window up to and including R is drawn as a dashed outline.
  * The Relaxed Response Chains are drawn like the normal ones, except that T1's window already starts at S's own timestep.
+ * Constrained Response is drawn like Response, plus the constraint event Z (see CONSTRAINED_PATTERNS), given in the column
+ * `request_failed`. Z must not occur from P up to the timestep before S. The chart doesn't show that range, the page explains it.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -48,11 +50,12 @@ import * as echarts from 'echarts'
 const TEMPLATE_FILENAME = 'psp-trace-visualizations.mjs'
 const TRACES_DIR = 'pspTraces'
 
-// Same values as occurrenceOptions / orderOptions in components/PSPWizard.vue, lowercase
+// Same values as occurrenceOptions / orderOptions in components/PSPWizard.vue, lowercase. Only ConstrainedResponse is not one
+// of them: it is Response with a constraint event, which the wizard's openSubTypeHelp tells apart
 const PATTERNS = new Set([
     'SteadyState', 'MinimumDuration', 'MaximumDuration', 'Recurrence', 'Universality', 'Absence', 'Existence',
     'BoundedEventExistence', 'BoundedExistence', 'TransientState',
-    'Response', 'ResponseChain1N', 'ResponseChainN1', 'RelaxedResponseChain1N', 'RelaxedResponseChainN1',
+    'Response', 'ConstrainedResponse', 'ResponseChain1N', 'ResponseChainN1', 'RelaxedResponseChain1N', 'RelaxedResponseChainN1',
     'ResponseInvariance', 'Precedence', 'PrecedenceChain1N', 'PrecedenceChainN1', 'RelaxedPrecedenceChain1N',
     'RelaxedPrecedenceChainN1', 'Until',
 ].map(p => p.toLowerCase()))
@@ -72,12 +75,13 @@ const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
 const PERIODIC_PATTERNS = new Set(['recurrence'])
 // Patterns that relate P to a second event S, with what the time bound is measured from. The time bound applies to S, except
 // for Response Chain N1, where it applies to P and is measured from every T1 that completes a chain (see CHAIN_PATTERNS). For
-// Response, Response Invariance and Precedence, it is measured from every timestep at which P holds: Response is mapped to
+// Response (also constrained), Response Invariance and Precedence, it is measured from every timestep at which P holds: Response is mapped to
 // ☐(P → ◇[lo,hi] S), Response Invariance to ☐(P → ☐[lo,hi] S), Precedence to ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must
 // occur in [P-hi, P-lo]. Until is mapped to P U[lo,hi] S, so its time bound is measured from the opening of the scope, like
 // for the patterns without an S.
 const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening' | 'afterChain'> = {
     response: 'afterP',
+    constrainedresponse: 'afterP',
     responseinvariance: 'afterP',
     responsechain1n: 'afterP',
     responsechainn1: 'afterChain',
@@ -101,17 +105,21 @@ const CHAIN_PATTERNS: Record<string, 0 | 1> = {
     relaxedresponsechain1n: 0,
     relaxedresponsechainn1: 0,
 }
+// The S_PATTERNS with a constraint event Z, which must not occur between P and S. Constrained Response is mapped to
+// ☐(P → ¬Z U[lo,hi] S), so Z is forbidden from P's own timestep up to the one before S, also before the window opens.
+const CONSTRAINED_PATTERNS = new Set(['constrainedresponse'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
 // CSV columns of the events: Q opens a scope, R closes it, S is the second event of S_PATTERNS (see sColumn), T1 the
-// chained event of CHAIN_PATTERNS
+// chained event of CHAIN_PATTERNS, Z the constraint event of CONSTRAINED_PATTERNS
 const EVENT_COLUMNS = {
     deployment_started: 'Q',
     deployment_ended: 'R',
     instance_started: 'S',
     rate_limiting_active: 'S',
     instance_ready: 'T1',
+    request_failed: 'Z',
 } as const
 type EventColumn = keyof typeof EVENT_COLUMNS
 type TraceEvent = typeof EVENT_COLUMNS[EventColumn]
@@ -138,6 +146,7 @@ function patternEventColumns(pattern: string): EventColumn[] {
     return [
         ...(pattern in S_PATTERNS ? [sColumn(pattern)] : []),
         ...(pattern in CHAIN_PATTERNS ? ['instance_ready' as const] : []),
+        ...(CONSTRAINED_PATTERNS.has(pattern) ? ['request_failed' as const] : []),
     ]
 }
 
@@ -177,7 +186,7 @@ interface Trace extends PatternSettings {
     scope: string
     metric: string
     points: [number, number][]
-    /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS, T1 in CHAIN_PATTERNS. */
+    /** Timesteps at which each event occurs (or holds, for the S of CONTINUAL_S_PATTERNS). S only occurs in S_PATTERNS, T1 in CHAIN_PATTERNS, Z in CONSTRAINED_PATTERNS. */
     events: Record<TraceEvent, number[]>
     verdicts: Partial<Record<SubType, boolean>>
 }
@@ -200,6 +209,7 @@ const COLORS = {
         R: {band: 'rgba(147, 51, 234, 0.22)', label: '#7e22ce'},
         S: {band: 'rgba(217, 119, 6, 0.22)', label: '#b45309'},
         T1: {band: 'rgba(219, 39, 119, 0.22)', label: '#be185d'},
+        Z: {band: 'rgba(51, 65, 85, 0.28)', label: '#334155'},
     } satisfies Record<TraceEvent, { band: string, label: string }>,
 }
 
@@ -242,7 +252,7 @@ function parseCsv(file: string, eventColumns: EventColumn[]): Pick<Trace, 'metri
     if (rows.length === 0) throw new TraceError(file, 'contains no data rows')
 
     const points: [number, number][] = []
-    const events: Trace['events'] = {Q: [], R: [], S: [], T1: []}
+    const events: Trace['events'] = {Q: [], R: [], S: [], T1: [], Z: []}
     rows.forEach((row, i) => {
         const cells = row.split(',').map(c => c.trim())
         if (cells.length !== columns.length) throw new TraceError(file, `row ${i + 2} must have exactly ${columns.length} columns`)
@@ -677,12 +687,13 @@ function eventBlocks({pattern, events}: Trace, event: TraceEvent): [number, numb
 
 /**
  * The line an event's label is drawn on, counted from the top: events that share a timestep are labelled below each
- * other, S below Q and R, and T1 below all of them.
+ * other, S below Q and R, and T1 or Z below all of them. No pattern has both T1 and Z.
  */
 function labelLine({events}: Trace, event: TraceEvent, [first, last]: [number, number]): number {
     const shares = (timesteps: number[]) => timesteps.some(t => t >= first && t <= last)
-    const belowScopeEvents = (event === 'S' || event === 'T1') && shares([...events.Q, ...events.R]) ? 1 : 0
-    return belowScopeEvents + (event === 'T1' && shares(events.S) ? 1 : 0)
+    const belowS = event === 'T1' || event === 'Z'
+    const belowScopeEvents = (event === 'S' || belowS) && shares([...events.Q, ...events.R]) ? 1 : 0
+    return belowScopeEvents + (belowS && shares(events.S) ? 1 : 0)
 }
 
 function renderSvg(trace: Trace): string {
@@ -801,6 +812,8 @@ function sharedProperties(traces: Trace[]) {
         continualS: CONTINUAL_S_PATTERNS.has(pattern),
         hasS: pattern in S_PATTERNS,
         hasT1: pattern in CHAIN_PATTERNS,
+        // Z must not occur between P and S, which the charts don't show
+        hasZ: CONSTRAINED_PATTERNS.has(pattern),
         outlinedSubType: outlinedSubType(traces),
     }
 }

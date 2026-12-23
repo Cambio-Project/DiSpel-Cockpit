@@ -44,6 +44,7 @@ const events = computed(() => [
       ? [{key: 'S', label: props.shared.continualS ? 'rate limiting active' : 'instance started', swatch: 'bg-amber-600/40'}]
       : []),
   ...(props.shared.hasT1 ? [{key: 'T1', label: 'instance ready', swatch: 'bg-pink-600/40'}] : []),
+  ...(props.shared.hasZ ? [{key: 'Z', label: 'request failed', swatch: 'bg-slate-600/40'}] : []),
 ]);
 
 // "response_time" in the trace files
@@ -174,7 +175,14 @@ function range([lower, upper]) {
           <p v-else-if="shared.continualS">
             S must hold at every timestep in the window {{ range(shared.timeBounds) }} after each P.
           </p>
-          <p v-else-if="shared.boundFrom === 'afterP'">S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
+          <template v-else-if="shared.boundFrom === 'afterP'">
+            <p>S must occur {{ range(shared.timeBounds) }} timesteps after each P.</p>
+            <!-- Constrained Response: the window just shows where S must occur, not where Z is forbidden -->
+            <p v-if="shared.hasZ">
+              Z must not occur from P up to the timestep before S, not even before the window opens. Z together with S is
+              allowed.
+            </p>
+          </template>
           <template v-else>
             <p>
               <template v-if="shared.untilS">S must occur </template>{{ range(shared.timeBounds) }} timesteps after the scope

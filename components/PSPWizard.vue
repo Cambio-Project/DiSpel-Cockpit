@@ -689,7 +689,10 @@ export default {
   methods: {
     toScenarioEditor,
     openSubTypeHelp() {
-      window.open(getPatternSubTypeHelpURL(this.selectedPattern), '_blank');
+      // Response with a constraint event has its own example traces. "Constraint" is the placeholder for none
+      const constraint = this.pspSpecification.selectedConstraintEvent
+      const isConstrainedResponse = this.selectedPattern === 'Response' && constraint && constraint !== 'Constraint'
+      window.open(getPatternSubTypeHelpURL(isConstrainedResponse ? 'ConstrainedResponse' : this.selectedPattern), '_blank');
     },
     async initFields() {
       this.scenario = await getScenario(this.simID);
