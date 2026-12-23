@@ -1,1 +1,1 @@
-S without P: nothing to check
+S without P: stimulus not met, no S needed
