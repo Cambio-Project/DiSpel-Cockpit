@@ -1,0 +1,1 @@
+R between S and T1: only Basic passes

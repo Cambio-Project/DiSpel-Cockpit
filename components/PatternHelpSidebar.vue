@@ -55,9 +55,13 @@ const hasLimit = computed(() => props.shared.count != null || props.shared.perio
 // In Response Chain N1, S followed by T1 is what requires P. In Response Chain 1N, it is what P requires.
 const chainIsStimulus = computed(() => props.shared.boundFrom === 'afterChain');
 
-// The bound entered in the PSP Wizard is one less than the one the charts show
-const chainBoundHint = computed(() =>
-    `"within ${props.shared.chainTimeBounds[1] - 1}" in the PSP Wizard, which counts from the timestep after S`);
+// In the Relaxed Response Chains, T1 may occur together with S. In the normal ones, it must come at least one timestep later
+const chainIsRelaxed = computed(() => props.shared.chainTimeBounds[0] === 0);
+
+// For the normal chains, the bound entered in the PSP Wizard is one less than the one the charts show
+const chainBoundHint = computed(() => chainIsRelaxed.value
+    ? `"within ${props.shared.chainTimeBounds[1]}" in the PSP Wizard`
+    : `"within ${props.shared.chainTimeBounds[1] - 1}" in the PSP Wizard, which counts from the timestep after S`);
 
 // The blue window. Only the chains also have a second one, for T1
 const mainWindowLabel = computed(() => {
@@ -93,7 +97,8 @@ function range([lower, upper]) {
       </section>
 
       <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope.
-           The mapping measures T1's time bound from the timestep after S (○◇[0,t] T1) -->
+           The mapping measures T1's time bound from the timestep after S (○◇[0,t] T1), or from S itself for the
+           Relaxed Response Chains (◇[0,t] T1) -->
       <template v-if="shared.chainTimeBounds">
         <section>
           <h3 class="font-semibold text-gray-900 dark:text-white">Stimulus</h3>
@@ -104,7 +109,11 @@ function range([lower, upper]) {
                 S, followed by T1 <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps later
                 ({{ chainBoundHint }}). Both must lie in the scope.
               </p>
-              <p>
+              <p v-if="chainIsRelaxed">
+                T1 together with S counts. No P is needed if S or T1 occurs alone, if T1 comes before S, or if T1 comes too
+                late.
+              </p>
+              <p v-else>
                 No P is needed if S or T1 occurs alone, if T1 comes before or together with S, or if T1 comes too late.
               </p>
             </template>
@@ -131,7 +140,11 @@ function range([lower, upper]) {
                 <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps after that S
                 ({{ chainBoundHint }}).
               </p>
-              <p>S together with P counts, T1 together with S doesn't. S or T1 alone, or T1 before S, isn't enough.</p>
+              <p>
+                <template v-if="chainIsRelaxed">S together with P counts, and so does T1 together with S.</template>
+                <template v-else>S together with P counts, T1 together with S doesn't.</template>
+                S or T1 alone, or T1 before S, isn't enough.
+              </p>
               <p>If several S follow a P, T1 after one of them is enough. One S and T1 can answer several P.</p>
             </template>
             <p class="text-xs text-gray-500 dark:text-gray-400">
