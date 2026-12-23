@@ -1,1 +1,1 @@
-P outside the scope doesn't count
+P out of scope: stimulus not met, nothing needed
