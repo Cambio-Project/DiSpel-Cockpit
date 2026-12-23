@@ -52,6 +52,13 @@ const metricName = computed(() => props.shared.metric.replaceAll('_', ' '));
 // These patterns limit how often P holds or how long it is missing, and their windows span the whole scope
 const hasLimit = computed(() => props.shared.count != null || props.shared.periodic);
 
+// The blue window. Only the chains also have a second one, for T1
+const mainWindowLabel = computed(() => {
+  if (hasLimit.value) return 'The scope';
+  if (!props.shared.hasT1) return 'Time window';
+  return props.shared.boundFrom === 'afterChain' ? 'Time window for P' : 'Time window for S';
+});
+
 function range([lower, upper]) {
   return `[${lower}, ${upper}]`;
 }
@@ -92,6 +99,15 @@ function range([lower, upper]) {
             At most {{ shared.timeBounds[1] }} timesteps in a row may be without P ("every {{ shared.timeBounds[1] }}" in the
             PSP Wizard).
           </p>
+          <!-- Response Chain N1: S followed by T1 requires P, not the other way round -->
+          <template v-else-if="shared.boundFrom === 'afterChain'">
+            <p>
+              If T1 occurs {{ range(shared.chainTimeBounds) }} timesteps after S ("within
+              {{ shared.chainTimeBounds[1] - 1 }}" in the PSP Wizard, which counts from the timestep after S), P must hold at
+              least once <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after T1.
+            </p>
+            <p>If several T1 follow an S, P after one of them is enough.</p>
+          </template>
           <!-- Response Chain 1N: S and the chained event T1 have their own time bounds. The mapping measures T1's from the
                timestep after S (○◇[0,t] T1) -->
           <template v-else-if="shared.chainTimeBounds">
@@ -141,7 +157,7 @@ function range([lower, upper]) {
           </li>
           <li class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-blue-500/20"/></span>
-            <span>{{ hasLimit ? 'The scope' : shared.hasT1 ? 'Time window for S' : 'Time window' }}</span>
+            <span>{{ mainWindowLabel }}</span>
           </li>
           <li v-if="shared.hasT1" class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-pink-600/15"/></span>

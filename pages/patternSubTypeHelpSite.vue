@@ -91,6 +91,12 @@ function visibleTracesFor(scope) {
                 Basic only: only S must come before R, so T1 may still follow after R. Liberal and Conservative require the
                 whole chain before R.
               </p>
+              <!-- Response Chain N1 only: Basic's mapping only keeps R away before T1 and P, not together with them -->
+              <p v-if="trace.inclusiveR" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>
+                Basic only: R's own timestep still belongs to the time windows, so a T1 or P together with R counts. Liberal
+                and Conservative only count events before R.
+              </p>
               <!-- Response Invariance only: Basic's mapping doesn't require the window to open before R -->
               <p v-if="trace.lateP" class="mt-1 text-xs text-gray-500 dark:text-gray-400">
                 <span class="inline-block w-3 h-3 rounded-sm align-middle mr-1 border border-dashed border-gray-500"/>

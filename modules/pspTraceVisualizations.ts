@@ -35,6 +35,9 @@
  * Response Chain 1N continues Response with a chained event T1 (see CHAIN_PATTERNS), given in the column `instance_ready`.
  * Its own time bound is given in `<pattern>_chain_timebounds.txt`, and its window is drawn after every S inside a window of S.
  * Basic lets T1 occur after R, so where R cuts that window, Basic's whole window is drawn as a dashed outline.
+ * Response Chain N1 reverses the roles: S followed by T1 is the trigger and P the response. The window of T1 is drawn after
+ * every S and the window of P after every T1 that completes a chain (see chainEnds). Basic still counts a T1 or P at R's own
+ * timestep, so where R cuts one of the windows, Basic's window up to and including R is drawn as a dashed outline.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -66,25 +69,29 @@ const COUNTS_TIMESTEPS = new Set(['boundedeventexistence'])
 // mapped to ☐(◇[0,c] P), so P may be missing for at most c timesteps in a row (the bound is inclusive: for c = 2, P may hold
 // at every third timestep). Their window spans the whole scope instance.
 const PERIODIC_PATTERNS = new Set(['recurrence'])
-// Patterns that relate P to a second event S, with what the time bound for S is measured from. For Response, Response
-// Invariance and Precedence that is every timestep at which P holds: Response is mapped to ☐(P → ◇[lo,hi] S), Response
-// Invariance to ☐(P → ☐[lo,hi] S), Precedence to ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must occur in [P-hi, P-lo]. Until
-// is mapped to P U[lo,hi] S, so its time bound is measured from the opening of the scope, like for the patterns without
-// an S.
-const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening'> = {
+// Patterns that relate P to a second event S, with what the time bound is measured from. The time bound applies to S, except
+// for Response Chain N1, where it applies to P and is measured from every T1 that completes a chain (see CHAIN_PATTERNS). For
+// Response, Response Invariance and Precedence, it is measured from every timestep at which P holds: Response is mapped to
+// ☐(P → ◇[lo,hi] S), Response Invariance to ☐(P → ☐[lo,hi] S), Precedence to ☐(◇[hi,hi] P → ◇[0,hi-lo] S), i.e. S must
+// occur in [P-hi, P-lo]. Until is mapped to P U[lo,hi] S, so its time bound is measured from the opening of the scope, like
+// for the patterns without an S.
+const S_PATTERNS: Record<string, 'afterP' | 'beforeP' | 'opening' | 'afterChain'> = {
     response: 'afterP',
     responseinvariance: 'afterP',
     responsechain1n: 'afterP',
+    responsechainn1: 'afterChain',
     precedence: 'beforeP',
     until: 'opening',
 }
 // The S_PATTERNS whose S must hold at every timestep of the window instead of occurring once in it. Their S is a state
 // that lasts several timesteps, so it has its own CSV column (see sColumn).
 const CONTINUAL_S_PATTERNS = new Set(['responseinvariance'])
-// The S_PATTERNS in which S must be followed by a chained event T1 with its own time bound. Response Chain 1N is mapped to
-// ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). Because of the ○, T1 must occur in [S+1, S+t+1], which is given as "1, t+1" in
-// <pattern>_chain_timebounds.txt. The pattern catalog defines only upper bounds for it, so both lower bounds are fixed.
-const CHAIN_PATTERNS = new Set(['responsechain1n'])
+// The S_PATTERNS in which S is followed by a chained event T1 with its own time bound. In Response Chain 1N, the chain is the
+// response: it is mapped to ☐(P → ◇[0,hi](S ∧ ○◇[0,t] T1)). In Response Chain N1, it is the trigger, so an S without a T1
+// requires nothing: ☐((S ∧ ○◇[0,t] T1) → (S ∧ ○◇[0,t](T1 ∧ ◇[0,hi] P))). Because of the ○, T1 must occur in [S+1, S+t+1],
+// which is given as "1, t+1" in <pattern>_chain_timebounds.txt. The pattern catalog defines only upper bounds for the
+// Response chains, so both lower bounds are fixed.
+const CHAIN_PATTERNS = new Set(['responsechain1n', 'responsechainn1'])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -402,8 +409,10 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
     // A later Q inside an open scope adds nothing for these patterns, so its instance is merged into the open one:
     // COUNT_PATTERNS count from the first Q to the end of the scope (After Q: ☐¬Q ∨ (¬Q U (Q ∧ …))) and don't restart
     // the count, PERIODIC_PATTERNS already constrain every timestep from the first Q on, and Response, Response Invariance
-    // and Precedence measure their time bound from P, so each P has the same window in both instances
+    // and Precedence measure their time bound from P (Response Chain N1: from T1), so each P has the same window in both
+    // instances
     const mergesLaterQ = COUNT_PATTERNS.has(pattern) || PERIODIC_PATTERNS.has(pattern) || measuredFromEachP(pattern)
+        || chainIsTrigger(pattern)
     if (scope === 'globally') return [{open: 0}]
     // Before R only counts a scope that an R closes, like Between Q and R
     if (scope === 'beforer') return R.length ? [{open: 0, close: R[0]}] : []
@@ -427,13 +436,14 @@ function scopeInstances({pattern, scope, events: {Q, R}}: Trace): ScopeInstance[
 
 /**
  * The timesteps a scope instance's time bounds are measured from: its opening, for Response, Response Invariance and
- * Precedence every timestep inside it at which P holds, or for P_ANCHORED_PATTERNS every timestep inside it at which P
- * becomes satisfied. For the latter, a P that already holds when the instance opens doesn't count, because Basic doesn't
+ * Precedence every timestep inside it at which P holds, for Response Chain N1 every T1 inside it that completes a chain, or
+ * for P_ANCHORED_PATTERNS every timestep inside it at which P becomes satisfied. For the latter, a P that already holds when the instance opens doesn't count, because Basic doesn't
  * constrain it (the disjunct P holds there).
  */
 function boundOrigins(trace: Trace, instance: ScopeInstance): number[] {
     const {open, close} = instance
     if (measuredFromEachP(trace.pattern)) return pTimesteps(trace, instance)
+    if (chainIsTrigger(trace.pattern)) return chainEnds(trace, instance)
     if (!P_ANCHORED_PATTERNS.has(trace.pattern)) return [open]
     const {points} = trace
     return points
@@ -446,6 +456,11 @@ function measuredFromEachP(pattern: string): boolean {
     return S_PATTERNS[pattern] === 'afterP' || S_PATTERNS[pattern] === 'beforeP'
 }
 
+/** Whether S followed by T1 is what requires P (Response Chain N1), instead of what P requires (Response Chain 1N). */
+function chainIsTrigger(pattern: string): boolean {
+    return S_PATTERNS[pattern] === 'afterChain'
+}
+
 function pHolds({threshold}: Trace, [, v]: [number, number]): boolean {
     return OPERATORS[threshold.op](v, threshold.value)
 }
@@ -455,6 +470,18 @@ function pTimesteps(trace: Trace, {open, close}: ScopeInstance): number[] {
     return trace.points
         .filter(p => p[0] >= open && (close === undefined || p[0] < close) && pHolds(trace, p))
         .map(([t]) => t)
+}
+
+/**
+ * For Response Chain N1, the T1s that complete a chain inside a scope instance, i.e. that lie in the window of an S inside
+ * it. With includeClose, a T1 at the R that closes the instance counts too (see basicThroughCloseWindows).
+ */
+function chainEnds({events: {S, T1}, chainTimeBounds}: Trace, {open, close}: ScopeInstance, includeClose = false): number[] {
+    const [lo, hi] = chainTimeBounds!
+    const starts = S.filter(s => s >= open && (close === undefined || s < close))
+    return T1
+        .filter(t => close === undefined || t < close || (includeClose && t === close))
+        .filter(t => starts.some(s => t >= s + lo && t <= s + hi))
 }
 
 /**
@@ -558,26 +585,50 @@ function basicPastCloseWindows(trace: Trace, lastTimestep: number): [number, num
 }
 
 /**
- * For CHAIN_PATTERNS, the windows in which T1 must occur: one after every S that lies in the window of a P, cut at the R
- * that closes the scope instance. S's own window ends before that R, so an S at or after it opens none. In the scopes
+ * For CHAIN_PATTERNS, the windows of T1, cut at the R that closes the scope instance. An S at or after that R opens none.
+ * Where R cuts a window, basic is Basic's window, otherwise it is undefined.
+ * For Response Chain 1N, T1 must occur in the window, and only an S that lies in the window of a P opens one. In the scopes
  * closed by R, Basic is mapped to `¬R U[0,hi] (S ∧ ¬R ∧ ○◇[0,t] T1)`, which keeps R away only up to S, so T1 may also occur
- * after R. Where R cuts a window, basic is therefore Basic's whole window, otherwise it is undefined.
+ * after R and basic is the whole window.
+ * For Response Chain N1, a T1 in the window completes the chain that requires P, and every S opens one. Basic's window
+ * includes R's own timestep, but nothing after it (see basicThroughCloseWindows).
  */
 function chainWindows(trace: Trace, lastTimestep: number): { window: [number, number] | null, basic?: [number, number] }[] {
     if (!trace.chainTimeBounds || !trace.timeBounds) return []
     const [lo, hi] = trace.timeBounds
     const chain = {timeBounds: trace.chainTimeBounds}
+    const isTrigger = chainIsTrigger(trace.pattern)
     return scopeInstances(trace).flatMap(instance => {
-        const {close} = instance
+        const {open, close} = instance
         const ps = pTimesteps(trace, instance)
         return trace.events.S
-            .filter(s => (close === undefined || s < close) && ps.some(p => s >= p + lo && s <= p + hi))
+            .filter(s => close === undefined || s < close)
+            .filter(s => isTrigger ? s >= open : ps.some(p => s >= p + lo && s <= p + hi))
             .map(s => ({
                 window: boundWindow(chain, s, close, lastTimestep),
                 basic: close !== undefined && s + chain.timeBounds[1] >= close
-                    ? boundWindow(chain, s, undefined, lastTimestep) ?? undefined
+                    ? boundWindow(chain, s, isTrigger ? close + 1 : undefined, lastTimestep) ?? undefined
                     : undefined,
             }))
+    })
+}
+
+/**
+ * For Response Chain N1 in the scopes closed by R, Basic is mapped to `¬R U[0,t] (T1 ∧ (¬R U[0,hi] P))`, which keeps R away
+ * only before T1 and P, so both may still occur at R's own timestep. Liberal and Conservative add `∧ ¬R` to them. Returns
+ * Basic's windows of P where they differ from the ones boundWindows draws, i.e. where R cuts them. chainWindows does the
+ * same for T1.
+ */
+function basicThroughCloseWindows(trace: Trace, lastTimestep: number): [number, number][] {
+    if (!chainIsTrigger(trace.pattern)) return []
+    const hi = trace.timeBounds![1]
+    return scopeInstances(trace).flatMap(instance => {
+        const {close} = instance
+        if (close === undefined) return []
+        return chainEnds(trace, instance, true).filter(t => t + hi >= close).flatMap(t => {
+            const window = boundWindow(trace, t, close + 1, lastTimestep)
+            return window ? [window] : []
+        })
     })
 }
 
@@ -588,6 +639,7 @@ function subTypeWindows(trace: Trace, lastTimestep: number): { subType: SubType,
         ...(basicWindow ? [{subType: 'Basic' as const, window: basicWindow}] : []),
         ...basicPastCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
         ...chainWindows(trace, lastTimestep).flatMap(({basic}) => basic ? [{subType: 'Basic' as const, window: basic}] : []),
+        ...basicThroughCloseWindows(trace, lastTimestep).map(window => ({subType: 'Basic' as const, window})),
         ...conservativeOpeningWindows(trace, lastTimestep).map(window => ({subType: 'Conservative' as const, window})),
     ]
 }
@@ -703,7 +755,7 @@ function renderSvg(trace: Trace): string {
 }
 
 /** What the time bound is measured from, so that the page can describe it. */
-function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' {
+function boundFrom({pattern}: Trace): 'opening' | 'rise' | 'afterP' | 'beforeP' | 'afterChain' {
     return S_PATTERNS[pattern] ?? (P_ANCHORED_PATTERNS.has(pattern) ? 'rise' : 'opening')
 }
 
@@ -763,7 +815,9 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
             // The page then explains the dashed outline of a P that comes too late for its window to open before R
             lateP: basicPastCloseWindows(trace, lastTimestep).length > 0,
             // The page then explains the dashed outline of a T1 window that R cuts
-            lateT1: chainWindows(trace, lastTimestep).some(({basic}) => basic),
+            lateT1: !chainIsTrigger(trace.pattern) && chainWindows(trace, lastTimestep).some(({basic}) => basic),
+            // The page then explains the dashed outlines that include R's own timestep
+            inclusiveR: chainIsTrigger(trace.pattern) && subTypeWindows(trace, lastTimestep).length > 0,
             // The page then explains why Basic fails and when Liberal doesn't
             endsInGap: endsInGap(trace),
             verdicts: trace.verdicts,
