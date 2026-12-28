@@ -1,7 +1,35 @@
 <script setup>
-// Explains everything that is the same for all example traces of a pattern on pages/patternSubTypeHelpSite.vue, and
-// holds the controls that filter them. The page applies the filters. The sidebar should fit a page area about 750px high
-// without scrolling, so the texts are short. Only the Response chains may exceed that: their texts replace example traces.
+// Describes the pattern, explains everything that is the same for all its example traces on
+// pages/patternSubTypeHelpSite.vue, and holds the controls that filter them. The page applies the filters. The texts are
+// short, so that the sidebar needs little or no scrolling in a page area about 750px high. The Response chains need more
+// space, because their texts replace example traces.
+
+// What each pattern means, for any number of chained events. The charts only show chains of S and T1. Steady State and
+// Transient State have no description on purpose.
+const DESCRIPTIONS = {
+  MinimumDuration: 'Once P becomes satisfied, it must remain so for at least a given time.',
+  MaximumDuration: 'Once P becomes satisfied, it must stop holding within a given time.',
+  Recurrence: 'P must hold repeatedly. The number of consecutive timesteps without P must not exceed a given limit.',
+  Universality: 'P must hold at every timestep of the time window.',
+  Absence: 'P must not hold at any timestep of the time window.',
+  Existence: 'P must hold at least once in the time window.',
+  BoundedEventExistence: 'P may hold at only a limited number of timesteps, whether they are consecutive or not.',
+  BoundedExistence: "P may hold only a limited number of separate times. How long it holds each time doesn't matter.",
+  Response: 'Whenever P holds, S must follow within the time bound.',
+  ConstrainedResponse: 'Whenever P holds, S must follow within the time bound, and Z must not occur in between.',
+  ResponseChain1N: 'Whenever P holds, the chain S, T1, …, Tn must occur in response. Each event of the chain must come later than the previous one.',
+  ResponseChainN1: 'Whenever the chain S, T1, …, Tn occurs, P must hold in response. Each event of the chain must come later than the previous one.',
+  RelaxedResponseChain1N: 'Whenever P holds, the chain S, T1, …, Tn must occur in response. Consecutive events of the chain may also occur together.',
+  RelaxedResponseChainN1: 'Whenever the chain S, T1, …, Tn occurs, P must hold in response. Consecutive events of the chain may also occur together.',
+  ResponseInvariance: 'Whenever P holds, S must hold at every timestep of the time window that follows.',
+  Precedence: 'Whenever P holds, S must have occurred before it, within the time bound.',
+  PrecedenceChain1N: 'Whenever the chain S, T1, …, Tn occurs, P must have held before S. Each event of the chain must come later than the previous one.',
+  PrecedenceChainN1: 'Whenever P holds, the chain S, T1, …, Tn must have occurred before it. Each event of the chain must come later than the previous one.',
+  RelaxedPrecedenceChain1N: 'Whenever the chain S, T1, …, Tn occurs, P must have held before S. Consecutive events of the chain may also occur together.',
+  RelaxedPrecedenceChainN1: 'Whenever P holds, the chain S, T1, …, Tn must have occurred before it. Consecutive events of the chain may also occur together.',
+  Until: 'P must hold from the opening of the scope until S occurs. S must occur within the time bound.',
+};
+
 const props = defineProps({
   pattern: {
     type: String,
@@ -47,6 +75,8 @@ const events = computed(() => [
   ...(props.shared.hasZ ? [{key: 'Z', label: 'request failed', swatch: 'bg-slate-600/40'}] : []),
 ]);
 
+const description = computed(() => DESCRIPTIONS[props.pattern]);
+
 // "response_time" in the trace files
 const metricName = computed(() => props.shared.metric.replaceAll('_', ' '));
 
@@ -81,6 +111,7 @@ function range([lower, upper]) {
     <h2 class="text-base font-semibold leading-6 text-gray-900 dark:text-white">
       {{ patternName }}
     </h2>
+    <p v-if="description" class="mt-1">{{ description }}</p>
 
     <div v-if="shared" class="mt-2 flex flex-col gap-3">
       <section>
