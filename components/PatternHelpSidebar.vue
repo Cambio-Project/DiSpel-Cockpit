@@ -65,8 +65,8 @@ const patternName = computed(() => props.pattern.replace(/([a-z])([A-Z0-9])/g, '
 
 // Same colors as COLORS.event in modules/pspTraceVisualizations.ts
 const events = computed(() => [
-  {key: 'Q', label: 'deployment started, opens the scope', swatch: 'bg-green-600/40'},
-  {key: 'R', label: 'deployment ended, closes the scope', swatch: 'bg-purple-600/40'},
+  {key: 'Q', label: 'deployment started', swatch: 'bg-green-600/40'},
+  {key: 'R', label: 'deployment ended', swatch: 'bg-purple-600/40'},
   // Where S must hold throughout the window, it is a state instead of an event (see sColumn in the same module)
   ...(props.shared.hasS
       ? [{key: 'S', label: props.shared.continualS ? 'rate limiting active' : 'instance started', swatch: 'bg-amber-600/40'}]
@@ -83,6 +83,9 @@ const metricName = computed(() => props.shared.metric.replaceAll('_', ' '));
 // These patterns limit how often P holds or how long it is missing, and their windows span the whole scope
 const hasLimit = computed(() => props.shared.count != null || props.shared.periodic);
 
+// Minimum and Maximum Duration have the same window, but P must hold throughout it or stop inside it
+const isMinimumDuration = computed(() => props.pattern.toLowerCase() === 'minimumduration');
+
 // In Response Chain N1, S followed by T1 is what requires P. In Response Chain 1N, it is what P requires.
 const chainIsStimulus = computed(() => props.shared.boundFrom === 'afterChain');
 
@@ -97,8 +100,8 @@ const chainBoundHint = computed(() => chainIsRelaxed.value
 // The blue window. Only the chains also have a second one, for T1
 const mainWindowLabel = computed(() => {
   if (hasLimit.value) return 'The scope';
-  if (!props.shared.hasT1) return 'Time window';
-  return chainIsStimulus.value ? 'Time window for P' : 'Time window for S';
+  if (!props.shared.hasT1) return 'Time window, including both bounds';
+  return `Time window for ${chainIsStimulus.value ? 'P' : 'S'}, including both bounds`;
 });
 
 function range([lower, upper]) {
@@ -126,6 +129,20 @@ function range([lower, upper]) {
             <span>{{ event.key }}: {{ event.label }}</span>
           </li>
         </ul>
+      </section>
+
+      <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Scope</h3>
+        <div class="mt-1 flex flex-col gap-2">
+          <p>
+            Q is inclusive: the scope starts at Q's own timestep. In Globally and Before R, it starts at timestep 0.
+          </p>
+          <p>
+            R is exclusive: the scope ends at the timestep before R.
+            <!-- Response Chain N1: Basic's mapping only keeps R away before T1 and P, not together with them -->
+            <template v-if="chainIsStimulus">Only Basic still counts a T1 or P at R.</template>
+          </p>
+        </div>
       </section>
 
       <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope.
@@ -191,16 +208,26 @@ function range([lower, upper]) {
         <div class="mt-1 flex flex-col gap-2">
           <!-- Bounded (Event) Existence bound how often P holds instead of when -->
           <p v-if="shared.count != null">
-            P may hold at most {{ shared.count }} times in the scope.
-            <template v-if="shared.countsTimesteps">Every timestep at which P holds counts.</template>
-            <template v-else>A block of consecutive timesteps at which P holds counts once.</template>
+            <template v-if="shared.countsTimesteps">P may hold at no more than {{ shared.count }} timesteps in the scope.</template>
+            <template v-else>P may hold at most {{ shared.count }} separate times in the scope.</template>
           </p>
           <!-- Recurrence: the bound applies at every timestep of the scope, not once after its opening -->
           <p v-else-if="shared.periodic">
             At most {{ shared.timeBounds[1] }} timesteps in a row may be without P ("every {{ shared.timeBounds[1] }}" in the
             PSP Wizard).
           </p>
-          <p v-else-if="shared.boundFrom === 'rise'">{{ range(shared.timeBounds) }} timesteps after P becomes satisfied.</p>
+          <!-- Minimum/Maximum Duration: the bound is inclusive, so P holds at one timestep more than the upper bound if it holds
+               throughout the window -->
+          <p v-else-if="shared.boundFrom === 'rise'">
+            <template v-if="isMinimumDuration">
+              P must hold for at least {{ shared.timeBounds[1] + 1 }} timesteps in a row, i.e. throughout the window
+              <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> after it becomes satisfied.
+            </template>
+            <template v-else>
+              P may hold for at most {{ shared.timeBounds[1] }} timesteps in a row, i.e. it must stop inside the window
+              <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> after it becomes satisfied.
+            </template>
+          </p>
           <p v-else-if="shared.boundFrom === 'beforeP'">S must occur {{ range(shared.timeBounds) }} timesteps before each P.</p>
           <!-- Response Invariance: unlike for Response, one S inside the window is not enough -->
           <p v-else-if="shared.continualS">
@@ -217,11 +244,11 @@ function range([lower, upper]) {
           <template v-else>
             <p>
               <template v-if="shared.untilS">S must occur </template>{{ range(shared.timeBounds) }} timesteps after the scope
-              opens (at Q or timestep 0).
+              opens.
             </p>
-            <!-- Until: the window just shows where S must occur, not where P must hold -->
+            <!-- Until: the window just shows where S must occur. The description says where P must hold -->
             <template v-if="shared.untilS">
-              <p>P must hold from the scope's opening up to the timestep before S.</p>
+              <p>P doesn't need to hold at S's own timestep.</p>
               <p>If R ends the scope inside the window, S is no longer needed.</p>
             </template>
           </template>
@@ -251,7 +278,7 @@ function range([lower, upper]) {
           </li>
           <li v-if="shared.hasT1" class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-pink-600/15"/></span>
-            <span>Time window for T1</span>
+            <span>Time window for T1, including both bounds</span>
           </li>
           <li v-if="shared.outlinedSubType" class="flex gap-2">
             <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm border border-dashed border-gray-500"/></span>
