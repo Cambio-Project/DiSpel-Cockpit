@@ -65,7 +65,7 @@ function visibleTracesFor(scope) {
     <!-- min-w-0 lets the rows of cards scroll sideways instead of widening the page -->
     <div class="flex flex-col gap-6 min-w-0 lg:flex-1">
       <section v-for="scope in visibleScopes" :key="scope.value" :data-scope="scope.value">
-        <UDivider :label="scope.label"/>
+        <UDivider :label="scope.label" :ui="{label: 'text-base font-semibold text-gray-900 dark:text-white'}"/>
         <div class="min-h-32 mt-4">
           <!-- Two rows, filled column by column, that scroll sideways. The padding keeps the cards' ring and
                shadow from being clipped by the scroll container and leaves room for the scrollbar. relative makes
@@ -73,12 +73,10 @@ function visibleTracesFor(scope) {
           <div v-if="visibleTracesFor(scope).length"
                class="relative grid grid-rows-[auto_auto] grid-flow-col auto-cols-[min(24.5rem,85vw)] gap-4 overflow-x-auto snap-x p-1 pb-3">
             <!-- 24.5rem: the 360px chart (CHART_WIDTH in modules/pspTraceVisualizations.ts) plus the body padding.
-                 Nuxt UI merges these paddings into its defaults, hence the sm: variants. -->
+                 Nuxt UI merges this padding into its default, hence the sm: variant. -->
             <UCard v-for="trace in visibleTracesFor(scope)" :key="trace.id" class="snap-start"
-                   :ui="{header: {padding: 'px-4 py-3 sm:px-4'}, body: {padding: 'p-4 sm:p-4'}}">
-              <template #header>
-                <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{{ trace.title }}</h3>
-              </template>
+                   :ui="{body: {padding: 'p-4 sm:p-4'}}">
+              <h3 class="mb-1 text-left text-sm text-gray-600 dark:text-gray-400">{{ trace.title }}</h3>
               <!-- Trusted markup: rendered from the files in pspTraces/ at build time -->
               <div class="trace-svg" v-html="trace.svg"/>
               <!-- Recurrence only: the end of the trace is the only place where Basic and Liberal differ -->
