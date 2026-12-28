@@ -104,6 +104,12 @@ const mainWindowLabel = computed(() => {
   return `Time window for ${chainIsStimulus.value ? 'P' : 'S'}, including both bounds`;
 });
 
+// What the dimension lines below the charts start at
+const boundLineOrigin = computed(() => {
+  if (props.shared.hasT1) return 'each P (window for S) and each S (window for T1)';
+  return props.shared.boundFrom === 'afterP' ? 'each P' : 'the opening of the scope';
+});
+
 function range([lower, upper]) {
   return `[${lower}, ${upper}]`;
 }
@@ -289,6 +295,10 @@ function range([lower, upper]) {
 
       <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">Below the charts</h3>
+        <p v-if="shared.hasBoundLines" class="mt-1">
+          The lines measure the time bounds in timesteps from {{ boundLineOrigin }}. The thick part is the time window. "//"
+          means that R or the end of the trace cuts it off.
+        </p>
         <ul class="mt-1 flex gap-4">
           <li class="flex items-center gap-1">
             <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>

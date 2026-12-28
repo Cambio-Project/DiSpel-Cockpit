@@ -41,6 +41,8 @@
  * The Relaxed Response Chains are drawn like the normal ones, except that T1's window already starts at S's own timestep.
  * Constrained Response is drawn like Response, plus the constraint event Z (see CONSTRAINED_PATTERNS), given in the column
  * `request_failed`. Z must not occur from P up to the timestep before S. The chart doesn't show that range, the page explains it.
+ * Below the charts of BOUND_LINE_PATTERNS, dimension lines show what each window is measured from and how far away its bounds
+ * are (see boundLines). Like the windows, they include the half timestep on each side, so they end at the windows' borders.
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -108,6 +110,14 @@ const CHAIN_PATTERNS: Record<string, 0 | 1> = {
 // The S_PATTERNS with a constraint event Z, which must not occur between P and S. Constrained Response is mapped to
 // ☐(P → ¬Z U[lo,hi] S), so Z is forbidden from P's own timestep up to the one before S, also before the window opens.
 const CONSTRAINED_PATTERNS = new Set(['constrainedresponse'])
+// Patterns with dimension lines for their time bounds below the chart. boundLines only covers time bounds measured forwards
+// from the opening, from every P, or from S for T1. So the lines are still missing for P_ANCHORED_PATTERNS (measured from where P
+// becomes satisfied), the Response Chains N1 (from T1), Precedence (backwards from P) and PERIODIC_PATTERNS (at every timestep).
+const BOUND_LINE_PATTERNS = new Set([
+    'existence', 'absence', 'universality', 'until',
+    'response', 'constrainedresponse', 'responseinvariance',
+    'responsechain1n', 'relaxedresponsechain1n',
+])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -194,6 +204,12 @@ interface Trace extends PatternSettings {
 // The chart is shown at 1:1, so the card width in pages/patternSubTypeHelpSite.vue is CHART_WIDTH plus its padding
 const CHART_WIDTH = 360
 const CHART_HEIGHT = 200
+const GRID = {left: 32, right: 36, top: 14, bottom: 22}
+const FONT_FAMILY = 'ui-sans-serif, system-ui, sans-serif'
+// The dimension lines below the chart (see boundLineGraphics). Each takes one row, which holds the distance to the lower bound
+// and the window in its upper half and the distance to the upper bound in its lower half
+const BOUND_LINE_ROW = 30
+const BOUND_LINE_HALF = 11
 
 const COLORS = {
     line: '#374151',
@@ -204,6 +220,8 @@ const COLORS = {
     window: 'rgba(59, 130, 246, 0.08)',
     chainWindow: 'rgba(219, 39, 119, 0.07)',
     chainGuide: '#db2777',
+    boundLineWindow: '#3b82f6',
+    connector: '#d1d5db',
     event: {
         Q: {band: 'rgba(22, 163, 74, 0.22)', label: '#15803d'},
         R: {band: 'rgba(147, 51, 234, 0.22)', label: '#7e22ce'},
@@ -612,7 +630,7 @@ function basicPastCloseWindows(trace: Trace, lastTimestep: number): [number, num
  * For Response Chain N1, a T1 in the window completes the chain that requires P, and every S opens one. Basic's window
  * includes R's own timestep, but nothing after it (see basicThroughCloseWindows).
  */
-function chainWindows(trace: Trace, lastTimestep: number): { window: [number, number] | null, basic?: [number, number] }[] {
+function chainWindows(trace: Trace, lastTimestep: number): { origin: number, window: [number, number] | null, basic?: [number, number] }[] {
     if (!trace.chainTimeBounds || !trace.timeBounds) return []
     const [lo, hi] = trace.timeBounds
     const chain = {timeBounds: trace.chainTimeBounds}
@@ -624,6 +642,7 @@ function chainWindows(trace: Trace, lastTimestep: number): { window: [number, nu
             .filter(s => close === undefined || s < close)
             .filter(s => isTrigger ? s >= open : ps.some(p => s >= p + lo && s <= p + hi))
             .map(s => ({
+                origin: s,
                 window: boundWindow(chain, s, close, lastTimestep),
                 basic: close !== undefined && s + chain.timeBounds[1] >= close
                     ? boundWindow(chain, s, isTrigger ? close + 1 : undefined, lastTimestep) ?? undefined
@@ -696,7 +715,129 @@ function labelLine({events}: Trace, event: TraceEvent, [first, last]: [number, n
     return belowScopeEvents + (belowS && shares(events.S) ? 1 : 0)
 }
 
-function renderSvg(trace: Trace): string {
+/** A time bound measured from one origin, drawn as dimension lines below the chart. */
+interface BoundLine {
+    bounds: [number, number]
+    /** The event at the origin, null if the scope opens at timestep 0 without one. */
+    from: 'Q' | 'P' | 'S' | null
+    /** Where the line starts: half a timestep before the origin, like the band of an event there. */
+    start: number
+    /** Where the window starts, null if the line is cut off before that. */
+    windowStart: number | null
+    /** Where the window and the line end. */
+    end: number
+    /** Whether R or the end of the trace cuts the line off before the upper bound. */
+    cut: boolean
+}
+
+/**
+ * The dimension lines of BOUND_LINE_PATTERNS: one per origin of a window, plus one per S that opens a window of T1. Unlike
+ * a window, a line is also drawn if R or the end of the trace comes before the lower bound, because it then shows why there
+ * is no window. The windows of a single sub-type (see subTypeWindows) have no line.
+ */
+function boundLines(trace: Trace, lastTimestep: number): BoundLine[] {
+    const {pattern, scope, timeBounds, chainTimeBounds} = trace
+    if (!BOUND_LINE_PATTERNS.has(pattern) || !timeBounds) return []
+    const line = (from: BoundLine['from'], origin: number, bounds: [number, number], close: number | undefined): BoundLine => {
+        const [lo, hi] = bounds
+        // Same limits as in boundWindow, so that the line ends at the borders of the window
+        const limit = Math.min(close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
+        return {
+            bounds,
+            from,
+            start: Math.max(0, origin - HALF_TIMESTEP),
+            windowStart: origin + lo > limit ? null : Math.max(0, origin + lo - HALF_TIMESTEP),
+            end: Math.min(origin + hi + HALF_TIMESTEP, limit),
+            cut: origin + hi > limit,
+        }
+    }
+    const opening = scope === 'globally' || scope === 'beforer' ? null : 'Q'
+    const from = measuredFromEachP(pattern) ? 'P' : opening
+    const instances = scopeInstances(trace)
+    const lines = instances.flatMap(instance => boundOrigins(trace, instance)
+        .map(origin => line(from, origin, timeBounds, instance.close)))
+    const chainLines = chainWindows(trace, lastTimestep).map(({origin}) => {
+        const instance = instances.find(({open, close}) => origin >= open && (close === undefined || origin < close))
+        return line('S', origin, chainTimeBounds!, instance?.close)
+    })
+    return [...lines, ...chainLines].sort((a, b) => a.start - b.start)
+}
+
+/** Distributes the lines over as few rows as possible, so that the lines in a row don't touch each other. */
+function boundLineRows(lines: BoundLine[]): BoundLine[][] {
+    const rows: BoundLine[][] = []
+    for (const line of lines) {
+        // The gap leaves room for the name of the event left of the line
+        const row = rows.find(row => row[row.length - 1].end + 1.5 <= line.start)
+        if (row) row.push(line)
+        else rows.push([line])
+    }
+    return rows
+}
+
+/** The ECharts graphic elements of the dimension lines. toX converts a timestep to its pixel position. */
+function boundLineGraphics(rows: BoundLine[][], toX: (timestep: number) => number) {
+    const elements: object[] = []
+    // Drawn first, because the ones of a lower row cross the rows above it
+    const connectors: object[] = []
+    const stroke = (x1: number, y1: number, x2: number, y2: number, style: object = {}, target = elements) => target.push({
+        type: 'line', silent: true, shape: {x1, y1, x2, y2}, style: {stroke: COLORS.guide, lineWidth: 1, ...style},
+    })
+    const text = (value: string | number, x: number, y: number, style: object = {}) => elements.push({
+        type: 'text', silent: true, x, y,
+        style: {text: String(value), font: `10px ${FONT_FAMILY}`, fill: COLORS.line, align: 'center', verticalAlign: 'middle', ...style},
+    })
+    const tick = (x: number, y: number) => stroke(x, y - 4, x, y + 4)
+    // Two slashes, as on a broken dimension line
+    const cutMark = (x: number, y: number) => [0, 3].forEach(dx => stroke(x + dx - 1, y + 4, x + dx + 2, y - 4))
+    // A line with its length in a gap in the middle, or behind it if it is too short for that
+    const dimension = (x1: number, x2: number, y: number, length: number) => {
+        const halfGap = String(length).length * 3 + 2
+        const middle = (x1 + x2) / 2
+        if (x2 - x1 < 2 * halfGap) {
+            stroke(x1, y, x2, y)
+            text(length, x2 + 7, y, {align: 'left'})
+            return
+        }
+        stroke(x1, y, middle - halfGap, y)
+        stroke(middle + halfGap, y, x2, y)
+        text(length, middle, y)
+    }
+
+    rows.forEach((row, i) => {
+        const upper = CHART_HEIGHT + 8 + i * BOUND_LINE_ROW
+        const lower = upper + BOUND_LINE_HALF
+        for (const {bounds: [lo, hi], from, cut, ...line} of row) {
+            const start = toX(line.start)
+            const end = toX(line.end)
+            const windowStart = line.windowStart === null ? null : toX(line.windowStart)
+            // They connect the line to the time axis. They start below the axis labels
+            for (const x of new Set([start, ...(windowStart === null ? [] : [windowStart]), ...(cut ? [] : [end])])) {
+                stroke(x, CHART_HEIGHT - 3, x, upper - 4, {stroke: COLORS.connector, lineDash: [2, 2]}, connectors)
+            }
+            if (lo > 0) dimension(start, windowStart ?? end, upper, lo)
+            if (windowStart !== null) {
+                stroke(windowStart, upper, end, upper, {
+                    stroke: from === 'S' ? COLORS.chainGuide : COLORS.boundLineWindow, lineWidth: 4,
+                })
+                tick(windowStart, upper)
+            }
+            dimension(start, end, lower, hi)
+            stroke(start, upper - 4, start, lower + 4)
+            if (cut) [upper, lower].forEach(y => cutMark(end, y))
+            else stroke(end, upper - 4, end, lower + 4)
+            if (from) {
+                text(from, start - 4, (upper + lower) / 2, {
+                    align: 'right', font: `600 11px ${FONT_FAMILY}`, fill: from === 'P' ? COLORS.pointHolds : COLORS.event[from].label,
+                })
+            }
+        }
+    })
+    return [...connectors, ...elements]
+}
+
+/** reservedRows is how many rows of dimension lines the chart has room for, so that charts next to each other are equally high. */
+function renderSvg(trace: Trace, reservedRows: number): string {
     const {points, threshold} = trace
     const holds = OPERATORS[threshold.op]
     const lastTimestep = points[points.length - 1][0]
@@ -708,11 +849,13 @@ function renderSvg(trace: Trace): string {
     const axisLine = {symbol: ['none', 'arrow'], symbolSize: [6, 8], lineStyle: {color: COLORS.axis}}
     const dashed = {color: COLORS.guide, type: 'dashed', width: 1}
 
-    const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: CHART_WIDTH, height: CHART_HEIGHT})
+    const linesHeight = reservedRows * BOUND_LINE_ROW
+
+    const chart = echarts.init(null, null, {renderer: 'svg', ssr: true, width: CHART_WIDTH, height: CHART_HEIGHT + linesHeight})
     chart.setOption({
         animation: false,
-        textStyle: {fontFamily: 'ui-sans-serif, system-ui, sans-serif'},
-        grid: {left: 32, right: 36, top: 14, bottom: 22},
+        textStyle: {fontFamily: FONT_FAMILY},
+        grid: {...GRID, bottom: GRID.bottom + linesHeight},
         // The axes have no names: they are the same in every chart, so the page's sidebar gives them once
         xAxis: {
             type: 'value', min: 0, max: lastTimestep, interval: xInterval,
@@ -768,6 +911,10 @@ function renderSvg(trace: Trace): string {
             },
         }],
     })
+    // Only the rendered chart can convert timesteps to pixels
+    chart.setOption({graphic: boundLineGraphics(
+        boundLineRows(boundLines(trace, lastTimestep)), t => chart.convertToPixel({xAxisIndex: 0}, t),
+    )})
     // Several SVGs are inlined into one page, so element ids (e.g. clip paths "zr0-c0") must be unique per trace
     const svg = chart.renderToSVGString().replace(/\bzr\d+-/g, `${trace.id}-`)
     chart.dispose()
@@ -810,6 +957,8 @@ function sharedProperties(traces: Trace[]) {
         untilS: S_PATTERNS[pattern] === 'opening',
         // S is a state with its own column that must hold throughout the window
         continualS: CONTINUAL_S_PATTERNS.has(pattern),
+        // The sidebar then explains the dimension lines below the charts
+        hasBoundLines: BOUND_LINE_PATTERNS.has(pattern),
         hasS: pattern in S_PATTERNS,
         hasT1: pattern in CHAIN_PATTERNS,
         // Z must not occur between P and S, which the charts don't show
@@ -822,8 +971,10 @@ function sharedProperties(traces: Trace[]) {
 function generateManifest(tracesDir: string, warn: (msg: string) => void, onInvalid: (e: TraceError) => void) {
     const manifest: Record<string, { shared: ReturnType<typeof sharedProperties>, scopes: Record<string, unknown[]> }> = {}
     const traces = collectTraces(tracesDir, warn, onInvalid).sort((a, b) => a.index - b.index)
+    const rowsOf = (t: Trace) => boundLineRows(boundLines(t, t.points[t.points.length - 1][0])).length
     for (const trace of traces) {
         const lastTimestep = trace.points[trace.points.length - 1][0]
+        const reservedRows = Math.max(...traces.filter(t => t.pattern === trace.pattern && t.scope === trace.scope).map(rowsOf))
         const {scopes} = manifest[trace.pattern] ??= {
             shared: sharedProperties(traces.filter(t => t.pattern === trace.pattern)),
             scopes: {},
@@ -831,7 +982,7 @@ function generateManifest(tracesDir: string, warn: (msg: string) => void, onInva
         ;(scopes[trace.scope] ??= []).push({
             id: trace.id,
             title: trace.title,
-            svg: renderSvg(trace),
+            svg: renderSvg(trace, reservedRows),
             // The page then explains the dashed outline of a P that comes too early for its whole window
             earlyP: S_PATTERNS[trace.pattern] === 'beforeP' && conservativeOpeningWindows(trace, lastTimestep).length > 0,
             // The page then explains the dashed outline of a P that comes too late for its window to open before R
