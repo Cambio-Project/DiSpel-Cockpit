@@ -104,10 +104,16 @@ const mainWindowLabel = computed(() => {
   return `Time window for ${chainIsStimulus.value ? 'P' : 'S'}, including both bounds`;
 });
 
-// What the dimension lines below the charts start at
+// What the dimension lines below the charts are measured from
 const boundLineOrigin = computed(() => {
-  if (props.shared.hasT1) return 'each P (window for S) and each S (window for T1)';
-  return props.shared.boundFrom === 'afterP' ? 'each P' : 'the opening of the scope';
+  if (chainIsStimulus.value) return 'from each S (window for T1) and each T1 inside that window (window for P)';
+  if (props.shared.hasT1) return 'from each P (window for S) and each S (window for T1)';
+  return {
+    afterP: 'from each P',
+    beforeP: 'backwards from each P',
+    rise: 'from each timestep at which P becomes satisfied',
+    opening: 'from the opening of the scope',
+  }[props.shared.boundFrom];
 });
 
 function range([lower, upper]) {
@@ -295,9 +301,15 @@ function range([lower, upper]) {
 
       <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">Below the charts</h3>
-        <p v-if="shared.hasBoundLines" class="mt-1">
-          The lines measure the time bounds in timesteps from {{ boundLineOrigin }}. The thick part is the time window. "//"
-          means that R or the end of the trace cuts it off.
+        <!-- Recurrence: the bound applies at every timestep, so the lines show the gaps instead of measuring from an event -->
+        <p v-if="shared.periodic" class="mt-1">
+          The lines show the gaps without P and their length in timesteps: blue up to the limit, red beyond it. "//" means that
+          R or the end of the trace ends the gap.
+        </p>
+        <!-- Bounded (Event) Existence have no time bound and thus no lines -->
+        <p v-else-if="shared.timeBounds" class="mt-1">
+          The lines measure the time bounds in timesteps {{ boundLineOrigin }}. The thick part is the time window. "//" means
+          that R or the end of the trace cuts it off.
         </p>
         <ul class="mt-1 flex gap-4">
           <li class="flex items-center gap-1">

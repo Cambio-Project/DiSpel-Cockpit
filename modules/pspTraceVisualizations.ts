@@ -41,8 +41,9 @@
  * The Relaxed Response Chains are drawn like the normal ones, except that T1's window already starts at S's own timestep.
  * Constrained Response is drawn like Response, plus the constraint event Z (see CONSTRAINED_PATTERNS), given in the column
  * `request_failed`. Z must not occur from P up to the timestep before S. The chart doesn't show that range, the page explains it.
- * Below the charts of BOUND_LINE_PATTERNS, dimension lines show what each window is measured from and how far away its bounds
- * are (see boundLines). Like the windows, they include the half timestep on each side, so they end at the windows' borders.
+ * Below the charts of all patterns with a time bound, dimension lines show what each window is measured from and how far away
+ * its bounds are (see boundLines). Like the windows, they include the half timestep on each side, so they end at the windows'
+ * borders. For Recurrence, they show the gaps without P instead (see gapLines).
  */
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs'
 import {join, relative, resolve, sep} from 'node:path'
@@ -110,14 +111,6 @@ const CHAIN_PATTERNS: Record<string, 0 | 1> = {
 // The S_PATTERNS with a constraint event Z, which must not occur between P and S. Constrained Response is mapped to
 // ☐(P → ¬Z U[lo,hi] S), so Z is forbidden from P's own timestep up to the one before S, also before the window opens.
 const CONSTRAINED_PATTERNS = new Set(['constrainedresponse'])
-// Patterns with dimension lines for their time bounds below the chart. boundLines only covers time bounds measured forwards
-// from the opening, from every P, or from S for T1. So the lines are still missing for P_ANCHORED_PATTERNS (measured from where P
-// becomes satisfied), the Response Chains N1 (from T1), Precedence (backwards from P) and PERIODIC_PATTERNS (at every timestep).
-const BOUND_LINE_PATTERNS = new Set([
-    'existence', 'absence', 'universality', 'until',
-    'response', 'constrainedresponse', 'responseinvariance',
-    'responsechain1n', 'relaxedresponsechain1n',
-])
 const SUB_TYPES = ['Basic', 'Liberal', 'Conservative'] as const
 type SubType = typeof SUB_TYPES[number]
 
@@ -221,6 +214,8 @@ const COLORS = {
     chainWindow: 'rgba(219, 39, 119, 0.07)',
     chainGuide: '#db2777',
     boundLineWindow: '#3b82f6',
+    // The part of a gap of PERIODIC_PATTERNS that exceeds the limit, in the color of the violated verdicts
+    gapExcess: '#dc2626',
     connector: '#d1d5db',
     event: {
         Q: {band: 'rgba(22, 163, 74, 0.22)', label: '#15803d'},
@@ -715,60 +710,113 @@ function labelLine({events}: Trace, event: TraceEvent, [first, last]: [number, n
     return belowScopeEvents + (belowS && shares(events.S) ? 1 : 0)
 }
 
-/** A time bound measured from one origin, drawn as dimension lines below the chart. */
+/** A time bound measured from one origin (or a gap, see gapLines), drawn as dimension lines below the chart. */
 interface BoundLine {
-    bounds: [number, number]
-    /** The event at the origin, null if the scope opens at timestep 0 without one. */
-    from: 'Q' | 'P' | 'S' | null
-    /** Where the line starts: half a timestep before the origin, like the band of an event there. */
+    /** The event at the origin, null if the scope opens at timestep 0 without one, and for gaps. */
+    from: 'Q' | 'P' | 'S' | 'T1' | null
+    /** Whether the line runs backwards, i.e. the origin is at its end instead of its start (Precedence). */
+    backwards: boolean
+    /** The borders of the line. The origin's own timestep is included, like in the band of an event there. */
     start: number
-    /** Where the window starts, null if the line is cut off before that. */
-    windowStart: number | null
-    /** Where the window and the line end. */
     end: number
-    /** Whether R or the end of the trace cuts the line off before the upper bound. */
+    /** The borders of the window, null if the line is cut off before it. For a gap, the whole gap. */
+    window: [number, number] | null
+    /** The distance from the origin to the window, not drawn if it is 0. */
+    lower: number
+    /** The number given for the whole line: the upper bound, or the length of a gap. */
+    upper: number
+    /** Whether R or the end of the trace cuts the line off. */
     cut: boolean
+    /** For gaps only: where the part that exceeds the limit starts, undefined if the gap isn't too long. */
+    excessStart?: number
 }
 
 /**
- * The dimension lines of BOUND_LINE_PATTERNS: one per origin of a window, plus one per S that opens a window of T1. Unlike
- * a window, a line is also drawn if R or the end of the trace comes before the lower bound, because it then shows why there
- * is no window. The windows of a single sub-type (see subTypeWindows) have no line.
+ * The dimension lines: one per origin of a window, plus one per S that opens a window of T1. Unlike a window, a line is also
+ * drawn if R or the end of the trace comes before the lower bound, because it then shows why there is no window. The
+ * windows of a single sub-type (see subTypeWindows) have no line. COUNT_PATTERNS have no time bound and thus no lines.
  */
 function boundLines(trace: Trace, lastTimestep: number): BoundLine[] {
     const {pattern, scope, timeBounds, chainTimeBounds} = trace
-    if (!BOUND_LINE_PATTERNS.has(pattern) || !timeBounds) return []
-    const line = (from: BoundLine['from'], origin: number, bounds: [number, number], close: number | undefined): BoundLine => {
-        const [lo, hi] = bounds
+    if (!timeBounds) return []
+    if (PERIODIC_PATTERNS.has(pattern)) return gapLines(trace, lastTimestep)
+    const instances = scopeInstances(trace)
+    if (S_PATTERNS[pattern] === 'beforeP') {
+        return instances.flatMap(instance => boundOrigins(trace, instance).flatMap(p => {
+            const window = precedingWindow(trace, p, instance.open, lastTimestep)
+            if (!window) return []
+            const [lower, upper] = timeBounds
+            const end = Math.min(p + HALF_TIMESTEP, lastTimestep)
+            return [{from: 'P' as const, backwards: true, start: window[0], end, window, lower, upper, cut: false}]
+        }))
+    }
+    const line = (from: BoundLine['from'], origin: number, [lower, upper]: [number, number], close: number | undefined): BoundLine => {
         // Same limits as in boundWindow, so that the line ends at the borders of the window
         const limit = Math.min(close !== undefined ? close - HALF_TIMESTEP : Infinity, lastTimestep)
+        const end = Math.min(origin + upper + HALF_TIMESTEP, limit)
         return {
-            bounds,
             from,
+            backwards: false,
             start: Math.max(0, origin - HALF_TIMESTEP),
-            windowStart: origin + lo > limit ? null : Math.max(0, origin + lo - HALF_TIMESTEP),
-            end: Math.min(origin + hi + HALF_TIMESTEP, limit),
-            cut: origin + hi > limit,
+            end,
+            window: origin + lower > limit ? null : [Math.max(0, origin + lower - HALF_TIMESTEP), end],
+            lower,
+            upper,
+            cut: origin + upper > limit,
         }
     }
     const opening = scope === 'globally' || scope === 'beforer' ? null : 'Q'
-    const from = measuredFromEachP(pattern) ? 'P' : opening
-    const instances = scopeInstances(trace)
+    const from = chainIsTrigger(pattern) ? 'T1' : measuredFromEachP(pattern) || P_ANCHORED_PATTERNS.has(pattern) ? 'P' : opening
     const lines = instances.flatMap(instance => boundOrigins(trace, instance)
         .map(origin => line(from, origin, timeBounds, instance.close)))
     const chainLines = chainWindows(trace, lastTimestep).map(({origin}) => {
         const instance = instances.find(({open, close}) => origin >= open && (close === undefined || origin < close))
         return line('S', origin, chainTimeBounds!, instance?.close)
     })
-    return [...lines, ...chainLines].sort((a, b) => a.start - b.start)
+    // The order for lines with the same start: the trigger comes first
+    const ordered = chainIsTrigger(pattern) ? [...chainLines, ...lines] : [...lines, ...chainLines]
+    return ordered.sort((a, b) => a.start - b.start)
+}
+
+/**
+ * For PERIODIC_PATTERNS, the gaps without P in the scope instances. Their bound applies at every timestep, so there is no
+ * single origin to measure it from. A gap may be at most as long as the upper bound. It is cut off if R or the end of the
+ * trace ends it instead of a P.
+ */
+function gapLines(trace: Trace, lastTimestep: number): BoundLine[] {
+    const limit = trace.timeBounds![1]
+    return scopeInstances(trace).flatMap(({open, close}) => {
+        const points = trace.points.filter(([t]) => t >= open && (close === undefined || t < close))
+        const lines: BoundLine[] = []
+        let first: number | undefined
+        points.forEach((point, i) => {
+            if (pHolds(trace, point)) {
+                first = undefined
+                return
+            }
+            const [t] = point
+            first ??= t
+            const isLast = i === points.length - 1
+            if (!isLast && !pHolds(trace, points[i + 1])) return
+            const length = t - first + 1
+            const start = Math.max(0, first - HALF_TIMESTEP)
+            const end = Math.min(t + HALF_TIMESTEP, lastTimestep)
+            lines.push({
+                from: null, backwards: false, start, end, window: [start, end], lower: 0, upper: length, cut: isLast,
+                excessStart: length > limit ? first + limit - HALF_TIMESTEP : undefined,
+            })
+        })
+        return lines
+    })
 }
 
 /** Distributes the lines over as few rows as possible, so that the lines in a row don't touch each other. */
 function boundLineRows(lines: BoundLine[]): BoundLine[][] {
     const rows: BoundLine[][] = []
     for (const line of lines) {
-        // The gap leaves room for the name of the event left of the line
-        const row = rows.find(row => row[row.length - 1].end + 1.5 <= line.start)
+        // Leaves room for the name of the event next to the line. Gaps have none and are only one timestep apart
+        const space = line.from ? 1.5 : 1
+        const row = rows.find(row => row[row.length - 1].end + space <= line.start)
         if (row) row.push(line)
         else rows.push([line])
     }
@@ -790,45 +838,57 @@ function boundLineGraphics(rows: BoundLine[][], toX: (timestep: number) => numbe
     const tick = (x: number, y: number) => stroke(x, y - 4, x, y + 4)
     // Two slashes, as on a broken dimension line
     const cutMark = (x: number, y: number) => [0, 3].forEach(dx => stroke(x + dx - 1, y + 4, x + dx + 2, y - 4))
-    // A line with its length in a gap in the middle, or behind it if it is too short for that
-    const dimension = (x1: number, x2: number, y: number, length: number) => {
-        const halfGap = String(length).length * 3 + 2
+    // A line with its length in an opening in the middle. If it is too short for that, only the length, or behind the cut mark
+    const dimension = (x1: number, x2: number, y: number, length: number, cut: boolean) => {
+        const halfOpening = String(length).length * 3 + 2
         const middle = (x1 + x2) / 2
-        if (x2 - x1 < 2 * halfGap) {
-            stroke(x1, y, x2, y)
-            text(length, x2 + 7, y, {align: 'left'})
+        if (x2 - x1 < 2 * halfOpening) {
+            if (cut) {
+                stroke(x1, y, x2, y)
+                text(length, x2 + 7, y, {align: 'left'})
+            } else {
+                text(length, middle, y)
+            }
             return
         }
-        stroke(x1, y, middle - halfGap, y)
-        stroke(middle + halfGap, y, x2, y)
+        stroke(x1, y, middle - halfOpening, y)
+        stroke(middle + halfOpening, y, x2, y)
         text(length, middle, y)
     }
+    const bar = (x1: number, x2: number, y: number, color: string) => stroke(x1, y, x2, y, {stroke: color, lineWidth: 4})
 
     rows.forEach((row, i) => {
-        const upper = CHART_HEIGHT + 8 + i * BOUND_LINE_ROW
-        const lower = upper + BOUND_LINE_HALF
-        for (const {bounds: [lo, hi], from, cut, ...line} of row) {
+        const upperY = CHART_HEIGHT + 8 + i * BOUND_LINE_ROW
+        const lowerY = upperY + BOUND_LINE_HALF
+        for (const {from, backwards, window, lower, upper, cut, excessStart, ...line} of row) {
             const start = toX(line.start)
             const end = toX(line.end)
-            const windowStart = line.windowStart === null ? null : toX(line.windowStart)
+            // The border of the window that faces the origin
+            const facing = window && toX(window[backwards ? 1 : 0])
             // They connect the line to the time axis. They start below the axis labels
-            for (const x of new Set([start, ...(windowStart === null ? [] : [windowStart]), ...(cut ? [] : [end])])) {
-                stroke(x, CHART_HEIGHT - 3, x, upper - 4, {stroke: COLORS.connector, lineDash: [2, 2]}, connectors)
+            for (const x of new Set([start, ...(facing === null ? [] : [facing]), ...(cut ? [] : [end])])) {
+                stroke(x, CHART_HEIGHT - 3, x, upperY - 4, {stroke: COLORS.connector, lineDash: [2, 2]}, connectors)
             }
-            if (lo > 0) dimension(start, windowStart ?? end, upper, lo)
-            if (windowStart !== null) {
-                stroke(windowStart, upper, end, upper, {
-                    stroke: from === 'S' ? COLORS.chainGuide : COLORS.boundLineWindow, lineWidth: 4,
-                })
-                tick(windowStart, upper)
+            if (lower > 0) {
+                if (backwards) dimension(facing ?? start, end, upperY, lower, cut)
+                else dimension(start, facing ?? end, upperY, lower, cut)
             }
-            dimension(start, end, lower, hi)
-            stroke(start, upper - 4, start, lower + 4)
-            if (cut) [upper, lower].forEach(y => cutMark(end, y))
-            else stroke(end, upper - 4, end, lower + 4)
+            if (window && facing !== null) {
+                const windowEnd = toX(window[1])
+                const barEnd = excessStart === undefined ? windowEnd : toX(excessStart)
+                bar(toX(window[0]), barEnd, upperY, from === 'S' ? COLORS.chainGuide : COLORS.boundLineWindow)
+                if (excessStart !== undefined) bar(barEnd, windowEnd, upperY, COLORS.gapExcess)
+                tick(facing, upperY)
+            }
+            dimension(start, end, lowerY, upper, cut)
+            stroke(start, upperY - 4, start, lowerY + 4)
+            if (cut) [upperY, lowerY].forEach(y => cutMark(end, y))
+            else stroke(end, upperY - 4, end, lowerY + 4)
             if (from) {
-                text(from, start - 4, (upper + lower) / 2, {
-                    align: 'right', font: `600 11px ${FONT_FAMILY}`, fill: from === 'P' ? COLORS.pointHolds : COLORS.event[from].label,
+                text(from, backwards ? end + 4 : start - 4, (upperY + lowerY) / 2, {
+                    align: backwards ? 'left' : 'right',
+                    font: `600 11px ${FONT_FAMILY}`,
+                    fill: from === 'P' ? COLORS.pointHolds : COLORS.event[from].label,
                 })
             }
         }
@@ -957,8 +1017,6 @@ function sharedProperties(traces: Trace[]) {
         untilS: S_PATTERNS[pattern] === 'opening',
         // S is a state with its own column that must hold throughout the window
         continualS: CONTINUAL_S_PATTERNS.has(pattern),
-        // The sidebar then explains the dimension lines below the charts
-        hasBoundLines: BOUND_LINE_PATTERNS.has(pattern),
         hasS: pattern in S_PATTERNS,
         hasT1: pattern in CHAIN_PATTERNS,
         // Z must not occur between P and S, which the charts don't show
