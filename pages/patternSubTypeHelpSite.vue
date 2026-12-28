@@ -53,8 +53,9 @@ function visibleTracesFor(scope) {
 
 <template>
   <Navbar title="Choose an Implementation"></Navbar>
-  <!-- The sidebar comes first, because it explains the charts: above them on narrow screens, on the right on wide ones -->
-  <div class="p-6 flex flex-col lg:flex-row lg:items-start gap-6">
+  <!-- The sidebar comes first, because it explains the charts: above them on narrow screens, on the right on wide ones.
+       106rem fits the sidebar, three columns of cards and the edge of a fourth, which shows that the row scrolls. -->
+  <div class="max-w-[106rem] mx-auto p-6 flex flex-col lg:flex-row lg:items-start gap-6">
     <!-- top-24 is where the sidebar starts (the line breaks in Navbar.vue plus p-6), so it keeps its distance to the fixed
          navbar while scrolling. 7.5rem is that plus the bottom padding, so the end of the page doesn't push it up. -->
     <PatternHelpSidebar v-model:selected-scopes="selectedScopes" v-model:only-differing="onlyDiffering"
