@@ -1,5 +1,6 @@
 <script setup>
 import BoundLineIcon from "~/components/BoundLineIcon.vue";
+import ExampleRows from "~/components/ExampleRows.vue";
 import ScopeDiagram from "~/components/ScopeDiagram.vue";
 
 // Describes the pattern, explains everything that is the same for all its example traces on
@@ -95,10 +96,46 @@ const chainIsStimulus = computed(() => props.shared.boundFrom === 'afterChain');
 // In the Relaxed Response Chains, T1 may occur together with S. In the normal ones, it must come at least one timestep later
 const chainIsRelaxed = computed(() => props.shared.chainTimeBounds[0] === 0);
 
-// For the normal chains, the bound entered in the PSP Wizard is one less than the one the charts show
-const chainBoundHint = computed(() => chainIsRelaxed.value
-    ? `"within ${props.shared.chainTimeBounds[1]}" in the PSP Wizard`
-    : `"within ${props.shared.chainTimeBounds[1] - 1}" in the PSP Wizard, which counts from the timestep after S`);
+// The bound entered in the PSP Wizard. For the normal chains, it counts from the timestep after S, so it is one less than the
+// one the charts show
+const chainBoundHint = computed(() => {
+  const upper = props.shared.chainTimeBounds[1];
+  return `"within ${chainIsRelaxed.value ? upper : upper - 1}" in the PSP Wizard`;
+});
+
+// Response chains: the examples for ExampleRows. They stand for a rule each and hold for every sub-type. The timesteps must fit
+// the time bounds in pspTraces/, for the normal and the relaxed chains
+const stimulusRows = computed(() => chainIsStimulus.value
+    ? [
+      {events: [['S', 1], ['T1', 3]], result: 'P needed'},
+      chainIsRelaxed.value
+          ? {events: [['S', 1], ['T1', 1]], result: 'P needed'}
+          : {events: [['S', 1], ['T1', 1]], result: 'no P needed', muted: true},
+      {events: [['S', 1], ['T1', 8]], result: 'too late: no P needed', muted: true},
+      {events: [['T1', 1], ['S', 4]], result: 'no P needed', muted: true},
+      {events: [['S', 1]], result: 'no P needed', muted: true},
+    ]
+    : [
+      {events: [['P', 1]], result: 'S and T1 needed'},
+      {events: [['S', 3], ['T1', 5]], result: 'nothing needed', muted: true},
+    ]);
+const responseRows = computed(() => chainIsStimulus.value
+    ? [
+      {events: [['S', 1], ['T1', 3], ['P', 7]], result: 'P after T1', ok: true},
+      {events: [['S', 1], ['T1', 3], ['P', 3]], result: 'P together with T1', ok: true},
+      {events: [['S', 1], ['P', 2], ['T1', 4]], result: 'P before T1', ok: false},
+      {events: [['S', 0], ['S', 2], ['T1', 3], ['P', 7]], result: 'several S, one P', ok: true},
+      {events: [['S', 1], ['T1', 2], ['P', 3], ['T1', 4]], result: 'P after one T1', ok: true},
+    ]
+    : [
+      {events: [['P', 1], ['S', 4], ['T1', 6]], result: 'S, then T1', ok: true},
+      {events: [['P', 1], ['S', 1], ['T1', 4]], result: 'S together with P', ok: true},
+      {events: [['P', 1], ['S', 4], ['T1', 4]], result: 'S and T1 together', ok: chainIsRelaxed.value},
+      {events: [['P', 1], ['T1', 3], ['S', 5]], result: 'T1 before S', ok: false},
+      {events: [['P', 1], ['S', 4]], result: 'no T1', ok: false},
+      {events: [['P', 0], ['S', 1], ['S', 5], ['T1', 7]], result: 'T1 after one S', ok: true},
+      {events: [['P', 0], ['P', 2], ['S', 4], ['T1', 6]], result: 'several P, one chain', ok: true},
+    ]);
 
 // The blue window. Only the chains also have a second one, for T1
 const mainWindowLabel = computed(() => {
@@ -171,61 +208,30 @@ function range([lower, upper]) {
         </ul>
       </section>
 
-      <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope.
-           The mapping measures T1's time bound from the timestep after S (○◇[0,t] T1), or from S itself for the
-           Relaxed Response Chains (◇[0,t] T1) -->
+      <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope -->
       <template v-if="shared.chainTimeBounds">
         <section>
           <h3 class="font-semibold text-gray-900 dark:text-white">Stimulus</h3>
-          <div class="mt-1 flex flex-col gap-2">
-            <!-- Response Chain N1: S followed by T1 requires P, not the other way round -->
-            <template v-if="chainIsStimulus">
-              <p>
-                S, followed by T1 <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps later
-                ({{ chainBoundHint }}). Both must lie in the scope.
-              </p>
-              <p v-if="chainIsRelaxed">
-                T1 together with S counts. No P is needed if S or T1 occurs alone, if T1 comes before S, or if T1 comes too
-                late.
-              </p>
-              <p v-else>
-                No P is needed if S or T1 occurs alone, if T1 comes before or together with S, or if T1 comes too late.
-              </p>
-            </template>
-            <p v-else>P. Without a P in the scope, S and T1 aren't needed.</p>
-          </div>
+          <!-- Response Chain N1: S followed by T1 requires P, not the other way round -->
+          <p v-if="chainIsStimulus" class="mt-1">
+            T1 must come <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps after S, in the same
+            scope ({{ chainBoundHint }}).
+          </p>
+          <ExampleRows :rows="stimulusRows" class="mt-1"/>
         </section>
 
         <section>
           <h3 class="font-semibold text-gray-900 dark:text-white">Response</h3>
-          <div class="mt-1 flex flex-col gap-2">
+          <p class="mt-1">
             <template v-if="chainIsStimulus">
-              <p>
-                P must hold at least once <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after
-                T1. P together with T1 counts, P before T1 doesn't.
-              </p>
-              <p>
-                Every S followed by T1 needs a P, but several S can share one T1 or one P. If several T1 follow an S, P after
-                one of them is enough.
-              </p>
+              P must hold <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after T1.
             </template>
             <template v-else>
-              <p>
-                S must occur <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after each P, and T1
-                <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps after that S
-                ({{ chainBoundHint }}).
-              </p>
-              <p>
-                <template v-if="chainIsRelaxed">S together with P counts, and so does T1 together with S.</template>
-                <template v-else>S together with P counts, T1 together with S doesn't.</template>
-                S or T1 alone, or T1 before S, isn't enough.
-              </p>
-              <p>If several S follow a P, T1 after one of them is enough. One S and T1 can answer several P.</p>
+              S must occur <span class="whitespace-nowrap">{{ range(shared.timeBounds) }}</span> timesteps after P, and T1
+              <span class="whitespace-nowrap">{{ range(shared.chainTimeBounds) }}</span> timesteps after S ({{ chainBoundHint }}).
             </template>
-            <p class="text-xs text-gray-500 dark:text-gray-400">
-              This works the same in every scope. The charts in Globally show examples.
-            </p>
-          </div>
+          </p>
+          <ExampleRows :rows="responseRows" class="mt-1"/>
         </section>
       </template>
 
