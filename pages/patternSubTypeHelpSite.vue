@@ -77,10 +77,11 @@ function visibleTracesFor(scope) {
           <div v-if="visibleTracesFor(scope).length"
                class="relative grid grid-rows-[auto_auto] grid-flow-col auto-cols-[min(24.5rem,85vw)] gap-4 overflow-x-auto snap-x p-1 pb-3">
             <!-- 24.5rem: the 360px chart (CHART_WIDTH in modules/pspTraceVisualizations.ts) plus the body padding.
-                 Nuxt UI merges this padding into its default, hence the sm: variant. -->
+                 Nuxt UI merges this padding into its default, hence the sm: variant. The flex columns let the verdicts
+                 sit at the bottom of the card, so that they line up next to cards with a note. -->
             <UCard v-for="trace in visibleTracesFor(scope)" :key="trace.id" class="snap-start"
-                   :ui="{body: {padding: 'p-4 sm:p-4'}}">
-              <h3 class="mb-1 text-left text-sm text-gray-600 dark:text-gray-400">{{ trace.title }}</h3>
+                   :ui="{base: 'flex flex-col', body: {base: 'flex flex-col flex-1', padding: 'p-4 pb-3 sm:p-4 sm:pb-3'}}">
+              <h3 class="mb-1 text-left text-sm font-medium text-gray-900 dark:text-white">{{ trace.title }}</h3>
               <!-- Trusted markup: rendered from the files in pspTraces/ at build time -->
               <div class="trace-svg" v-html="trace.svg"/>
               <!-- Recurrence only: the end of the trace is the only place where Basic and Liberal differ -->
@@ -113,11 +114,14 @@ function visibleTracesFor(scope) {
                 Conservative only: P comes less than {{ shared.timeBounds[1] }} timesteps after the scope opens, so any S
                 from the opening up to and including P is enough. Basic ignores this P.
               </p>
-              <div class="flex flex-wrap gap-4 mt-3">
-                <div v-for="subType in subTypesOf(trace)" :key="subType" class="flex items-center gap-1.5 text-xs">
-                  <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle" class="w-4 h-4 text-green-600"/>
-                  <UIcon v-else name="i-heroicons-x-circle" class="w-4 h-4 text-red-600"/>
-                  <span class="text-gray-900 dark:text-white">{{ subType }}</span>
+              <!-- Equal columns, so that each sub-type has the same place in every card. 6.75rem fits "Conservative" and three
+                   columns next to each other. On phones, they wrap. Only the icons are colored, to keep the page calm. -->
+              <div class="mt-auto pt-2 grid grid-cols-[repeat(auto-fit,minmax(6.75rem,1fr))] gap-2">
+                <div v-for="subType in subTypesOf(trace)" :key="subType"
+                     class="flex h-6 items-center gap-1 rounded-md px-1.5 text-xs bg-gray-50 text-gray-700 dark:bg-gray-800/60 dark:text-gray-300">
+                  <UIcon v-if="trace.verdicts[subType]" name="i-heroicons-check-circle-solid" class="w-4 h-4 shrink-0 text-green-700 dark:text-green-400"/>
+                  <UIcon v-else name="i-heroicons-x-circle-solid" class="w-4 h-4 shrink-0 text-red-600 dark:text-red-400"/>
+                  <span>{{ subType }}</span>
                   <span class="sr-only">{{ trace.verdicts[subType] ? 'satisfied' : 'violated' }}</span>
                 </div>
               </div>

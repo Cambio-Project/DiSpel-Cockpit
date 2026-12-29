@@ -327,11 +327,11 @@ function range([lower, upper]) {
           </li>
           <li class="flex gap-4">
             <span class="flex items-center gap-1">
-              <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
+              <UIcon name="i-heroicons-check-circle-solid" class="w-4 h-4 shrink-0 text-green-700 dark:text-green-400"/>
               Satisfied
             </span>
             <span class="flex items-center gap-1">
-              <UIcon name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
+              <UIcon name="i-heroicons-x-circle-solid" class="w-4 h-4 shrink-0 text-red-600 dark:text-red-400"/>
               Violated
             </span>
           </li>

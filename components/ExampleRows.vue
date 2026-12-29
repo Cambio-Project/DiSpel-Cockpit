@@ -81,8 +81,8 @@ function describe(events) {
       </svg>
       <span :class="['flex items-center gap-1 text-xs', {'text-gray-500 dark:text-gray-400': row.muted}]">
         <template v-if="row.ok !== undefined">
-          <UIcon v-if="row.ok" name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
-          <UIcon v-else name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
+          <UIcon v-if="row.ok" name="i-heroicons-check-circle-solid" class="w-4 h-4 shrink-0 text-green-700 dark:text-green-400"/>
+          <UIcon v-else name="i-heroicons-x-circle-solid" class="w-4 h-4 shrink-0 text-red-600 dark:text-red-400"/>
           <span class="sr-only">{{ row.ok ? 'satisfied' : 'violated' }}:</span>
         </template>
         {{ row.result }}
