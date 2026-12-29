@@ -1,4 +1,6 @@
 <script setup>
+import ScopeDiagram from "~/components/ScopeDiagram.vue";
+
 // Describes the pattern, explains everything that is the same for all its example traces on
 // pages/patternSubTypeHelpSite.vue, and holds the controls that filter them. The page applies the filters. The texts are
 // short, so that the sidebar needs little or no scrolling in a page area about 750px high. The Response chains need more
@@ -130,6 +132,11 @@ function range([lower, upper]) {
 
     <div v-if="shared" class="mt-2 flex flex-col gap-3">
       <section>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Scope</h3>
+        <ScopeDiagram :scopes="scopes" class="mt-1"/>
+      </section>
+
+      <section>
         <h3 class="font-semibold text-gray-900 dark:text-white">Events</h3>
         <ul class="mt-1 flex flex-col gap-1">
           <li class="flex gap-2">
@@ -141,20 +148,6 @@ function range([lower, upper]) {
             <span>{{ event.key }}: {{ event.label }}</span>
           </li>
         </ul>
-      </section>
-
-      <section>
-        <h3 class="font-semibold text-gray-900 dark:text-white">Scope</h3>
-        <div class="mt-1 flex flex-col gap-2">
-          <p>
-            Q is inclusive: the scope starts at Q's own timestep. In Globally and Before R, it starts at timestep 0.
-          </p>
-          <p>
-            R is exclusive: the scope ends at the timestep before R.
-            <!-- Response Chain N1: Basic's mapping only keeps R away before T1 and P, not together with them -->
-            <template v-if="chainIsStimulus">Only Basic still counts a T1 or P at R.</template>
-          </p>
-        </div>
       </section>
 
       <!-- Response chains: explains how the chain and the stimulus work, instead of showing it with traces in every scope.
