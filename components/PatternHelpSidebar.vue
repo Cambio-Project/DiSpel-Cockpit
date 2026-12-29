@@ -1,4 +1,5 @@
 <script setup>
+import BoundLineIcon from "~/components/BoundLineIcon.vue";
 import ScopeDiagram from "~/components/ScopeDiagram.vue";
 
 // Describes the pattern, explains everything that is the same for all its example traces on
@@ -103,19 +104,39 @@ const chainBoundHint = computed(() => chainIsRelaxed.value
 const mainWindowLabel = computed(() => {
   if (hasLimit.value) return 'The scope';
   if (!props.shared.hasT1) return 'Time window, including both bounds';
-  return `Time window for ${chainIsStimulus.value ? 'P' : 'S'}, including both bounds`;
+  return `Time window for ${chainIsStimulus.value ? 'P' : 'S'}`;
 });
 
-// What the dimension lines below the charts are measured from
-const boundLineOrigin = computed(() => {
-  if (chainIsStimulus.value) return 'from each S (window for T1) and each T1 inside that window (window for P)';
-  if (props.shared.hasT1) return 'from each P (window for S) and each S (window for T1)';
-  return {
-    afterP: 'from each P',
-    beforeP: 'backwards from each P',
-    rise: 'from each timestep at which P becomes satisfied',
-    opening: 'from the opening of the scope',
-  }[props.shared.boundFrom];
+// The kinds of dimension lines below the charts, as a label and the props of BoundLineIcon. Bounded (Event) Existence have no
+// time bound and thus no lines
+const boundLines = computed(() => {
+  const {timeBounds, chainTimeBounds, periodic, hasT1, boundFrom} = props.shared;
+  if (!timeBounds) return [];
+  // Recurrence: the bound applies at every timestep, so the lines show the gaps instead of measuring from an event
+  if (periodic) return [{label: 'Gap without P, red beyond the limit', icon: {excess: true}}];
+  const lead = timeBounds[0] > 0;
+  if (hasT1) {
+    const chainLine = {label: 'Bounds for T1, from each S', icon: {color: 'pink', lead: chainTimeBounds[0] > 0}};
+    return chainIsStimulus.value
+        ? [chainLine, {label: 'Bounds for P, from each T1', icon: {lead}}]
+        : [{label: 'Bounds for S, from each P', icon: {lead}}, chainLine];
+  }
+  return [{
+    label: {
+      afterP: 'Time bounds from each P',
+      beforeP: 'Time bounds back from each P',
+      rise: 'Time bounds from each start of P',
+      opening: 'Time bounds from scope opening',
+    }[boundFrom],
+    icon: {lead, backwards: boundFrom === 'beforeP'},
+  }];
+});
+
+// What "//" at the end of a line means, null if the lines are never cut off. Precedence's run backwards from P, so neither R
+// nor the end of the trace can cut them off
+const cutLabel = computed(() => {
+  if (!boundLines.value.length || props.shared.boundFrom === 'beforeP') return null;
+  return props.shared.periodic ? 'Ended by R or the end of the trace' : 'Cut off by R or the end of the trace';
 });
 
 function range([lower, upper]) {
@@ -261,7 +282,7 @@ function range([lower, upper]) {
       </section>
 
       <section>
-        <h3 class="font-semibold text-gray-900 dark:text-white">In the charts</h3>
+        <h3 class="font-semibold text-gray-900 dark:text-white">Reading the charts</h3>
         <ul class="mt-1 flex flex-col gap-1">
           <li class="flex flex-wrap gap-x-4">
             <span class="flex gap-2">
@@ -274,44 +295,39 @@ function range([lower, upper]) {
             </span>
           </li>
           <li class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 border-t border-dashed border-gray-500"/></span>
+            <span class="flex w-9 h-5 shrink-0 items-center"><span class="w-9 border-t border-dashed border-gray-500"/></span>
             <span>Threshold for P</span>
           </li>
           <li class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-blue-500/20"/></span>
+            <span class="flex w-9 h-5 shrink-0 items-center"><span class="w-9 h-4 bg-blue-500/20"/></span>
             <span>{{ mainWindowLabel }}</span>
           </li>
           <li v-if="shared.hasT1" class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm bg-pink-600/15"/></span>
-            <span>Time window for T1, including both bounds</span>
+            <span class="flex w-9 h-5 shrink-0 items-center"><span class="w-9 h-4 bg-pink-600/15"/></span>
+            <span>Time window for T1</span>
           </li>
           <li v-if="shared.outlinedSubType" class="flex gap-2">
-            <span class="flex w-3 h-5 shrink-0 items-center"><span class="w-3 h-3 rounded-sm border border-dashed border-gray-500"/></span>
-            <span>Time window that only applies to {{ shared.outlinedSubType }}</span>
+            <span class="flex w-9 h-5 shrink-0 items-center"><span class="w-9 h-4 border border-dashed border-gray-500"/></span>
+            <span>Time window for {{ shared.outlinedSubType }} only</span>
           </li>
-        </ul>
-      </section>
-
-      <section>
-        <h3 class="font-semibold text-gray-900 dark:text-white">Below the charts</h3>
-        <!-- Recurrence: the bound applies at every timestep, so the lines show the gaps instead of measuring from an event -->
-        <p v-if="shared.periodic" class="mt-1">
-          The lines show the gaps without P and their length in timesteps: blue up to the limit, red beyond it. "//" means that
-          R or the end of the trace ends the gap.
-        </p>
-        <!-- Bounded (Event) Existence have no time bound and thus no lines -->
-        <p v-else-if="shared.timeBounds" class="mt-1">
-          The lines measure the time bounds in timesteps {{ boundLineOrigin }}. The thick part is the time window. "//" means
-          that R or the end of the trace cuts it off.
-        </p>
-        <ul class="mt-1 flex gap-4">
-          <li class="flex items-center gap-1">
-            <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
-            Satisfied
+          <!-- The dimension lines below the charts -->
+          <li v-for="line in boundLines" :key="line.label" class="flex gap-2">
+            <BoundLineIcon v-bind="line.icon"/>
+            <span>{{ line.label }}</span>
           </li>
-          <li class="flex items-center gap-1">
-            <UIcon name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
-            Violated
+          <li v-if="cutLabel" class="flex gap-2">
+            <BoundLineIcon cut/>
+            <span>{{ cutLabel }}</span>
+          </li>
+          <li class="flex gap-4">
+            <span class="flex items-center gap-1">
+              <UIcon name="i-heroicons-check-circle" class="w-4 h-4 shrink-0 text-green-600"/>
+              Satisfied
+            </span>
+            <span class="flex items-center gap-1">
+              <UIcon name="i-heroicons-x-circle" class="w-4 h-4 shrink-0 text-red-600"/>
+              Violated
+            </span>
           </li>
         </ul>
       </section>
