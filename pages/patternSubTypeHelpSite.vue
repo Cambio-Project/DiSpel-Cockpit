@@ -1,5 +1,4 @@
 <script setup>
-import ImplementationGuide from "~/components/ImplementationGuide.vue";
 import Navbar from "~/components/Navbar.vue";
 import PatternHelpSidebar from "~/components/PatternHelpSidebar.vue";
 // Generated at build time from pspTraces/ by modules/pspTraceVisualizations.ts
@@ -65,9 +64,6 @@ function visibleTracesFor(scope) {
 
     <!-- min-w-0 lets the rows of cards scroll sideways instead of widening the page -->
     <div class="flex flex-col gap-6 min-w-0 lg:flex-1">
-      <!-- Answers the page's question. The traces below show the details -->
-      <ImplementationGuide :pattern="pattern"/>
-
       <section v-for="scope in visibleScopes" :key="scope.value" :data-scope="scope.value">
         <UDivider :label="scope.label" :ui="{label: 'text-base font-semibold text-gray-900 dark:text-white'}"/>
         <div class="min-h-32 mt-4">

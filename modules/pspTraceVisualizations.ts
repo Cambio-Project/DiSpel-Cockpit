@@ -1,7 +1,7 @@
 /**
  * Build-time generation of the example-trace charts shown on pages/patternSubTypeHelpSite.vue.
  *
- * Reads pspTraces/<pattern>/<pattern>_<scope>_<n>/ (see CLAUDE.md for the file formats), renders each
+ * Reads pspTraces/<pattern>/<pattern>_<scope>_<n>/ (see .claude/rules/psp-traces.md for the file formats), renders each
  * trace to an SVG string with ECharts' server-side renderer and exposes the result as the generated
  * module `#build/psp-trace-visualizations.mjs`. ECharts therefore never reaches the client bundle.
  *
